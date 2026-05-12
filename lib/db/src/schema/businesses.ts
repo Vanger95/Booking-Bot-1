@@ -1,4 +1,4 @@
-import { pgTable, text, serial, timestamp } from "drizzle-orm/pg-core";
+import { pgTable, text, serial, timestamp, boolean, numeric } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod/v4";
 
@@ -13,6 +13,9 @@ export const businessesTable = pgTable("businesses", {
   address: text("address"),
   timezone: text("timezone").notNull().default("Europe/London"),
   description: text("description"),
+  paymentsEnabled: boolean("payments_enabled").notNull().default(false),
+  depositRequired: boolean("deposit_required").notNull().default(false),
+  depositAmount: numeric("deposit_amount", { precision: 10, scale: 2 }).default("0"),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow().$onUpdate(() => new Date()),
 });
