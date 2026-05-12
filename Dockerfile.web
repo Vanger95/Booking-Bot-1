@@ -1,0 +1,81 @@
+# ─── Stage 1: Build ───────────────────────────────────────────────────────────
+FROM node:24-alpine AS builder
+
+RUN npm install -g pnpm@10
+
+WORKDIR /app
+
+# Copy workspace manifest files first for layer caching
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+
+# Copy all package.json files for workspace detection
+COPY lib/db/package.json                 ./lib/db/
+COPY lib/api-zod/package.json            ./lib/api-zod/
+COPY lib/api-client-react/package.json   ./lib/api-client-react/
+COPY lib/api-spec/package.json           ./lib/api-spec/
+COPY scripts/package.json                ./scripts/
+COPY artifacts/bookly-ai/package.json    ./artifacts/bookly-ai/
+
+RUN pnpm install --frozen-lockfile
+
+# Copy source
+COPY lib/                   ./lib/
+COPY artifacts/bookly-ai/   ./artifacts/bookly-ai/
+
+# Vite requires PORT and BASE_PATH at build time
+# Pass as build args so they can be overridden per deployment
+ARG PORT=80
+ARG BASE_PATH=/
+ARG VITE_CLERK_PUBLISHABLE_KEY
+ARG VITE_CLERK_PROXY_URL
+
+ENV PORT=$PORT
+ENV BASE_PATH=$BASE_PATH
+ENV VITE_CLERK_PUBLISHABLE_KEY=$VITE_CLERK_PUBLISHABLE_KEY
+ENV VITE_CLERK_PROXY_URL=$VITE_CLERK_PROXY_URL
+
+RUN pnpm --filter @workspace/bookly-ai run build
+
+# ─── Stage 2: Production image (nginx) ────────────────────────────────────────
+FROM nginx:1.27-alpine AS runner
+
+# Remove default nginx config
+RUN rm /etc/nginx/conf.d/default.conf
+
+# Custom nginx config for SPA routing
+COPY <<'EOF' /etc/nginx/conf.d/booklyai.conf
+server {
+    listen 80;
+    server_name _;
+    root /usr/share/nginx/html;
+    index index.html;
+
+    # Gzip
+    gzip on;
+    gzip_types text/plain text/css application/json application/javascript text/xml application/xml application/xml+rss text/javascript image/svg+xml;
+    gzip_min_length 1000;
+
+    # Cache static assets
+    location ~* \.(js|css|png|jpg|jpeg|gif|svg|ico|woff|woff2|ttf|eot)$ {
+        expires 1y;
+        add_header Cache-Control "public, immutable";
+    }
+
+    # SPA fallback — all routes serve index.html
+    location / {
+        try_files $uri $uri/ /index.html;
+    }
+
+    # Security headers
+    add_header X-Frame-Options "SAMEORIGIN" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "strict-origin-when-cross-origin" always;
+}
+EOF
+
+COPY --from=builder /app/artifacts/bookly-ai/dist/public /usr/share/nginx/html
+
+EXPOSE 80
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=5s --retries=3 \
+  CMD wget -qO- http://localhost:80/ || exit 1

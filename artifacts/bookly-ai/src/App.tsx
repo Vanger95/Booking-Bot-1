@@ -5,8 +5,10 @@ import { Switch, Route, useLocation, Router as WouterRouter, Redirect } from 'wo
 import { QueryClient, QueryClientProvider, useQueryClient } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
+import { ErrorBoundary } from "@/components/error-boundary";
 
 import NotFound from "@/pages/not-found";
+import UnauthorizedPage from "@/pages/public/unauthorized";
 import LandingPage from "@/pages/public/landing";
 import PricingPage from "@/pages/public/pricing";
 import PublicBookingPage from "@/pages/public/book";
@@ -25,8 +27,16 @@ import { useGetMyBusiness } from "@workspace/api-client-react";
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
-      retry: false,
+      retry: (failureCount, error: any) => {
+        // Don't retry on 401/403/404
+        if ([401, 403, 404].includes(error?.status)) return false;
+        return failureCount < 2;
+      },
       refetchOnWindowFocus: false,
+      staleTime: 30_000,
+    },
+    mutations: {
+      retry: false,
     },
   },
 });
@@ -150,10 +160,14 @@ function HomeRedirect() {
 function ProtectedRoute({ children }: { children: React.ReactNode }) {
   const { isLoaded, isSignedIn } = useUser();
   const { data: business, isLoading: businessLoading, error } = useGetMyBusiness();
-  const [location, setLocation] = useLocation();
+  const [, setLocation] = useLocation();
 
   if (!isLoaded || (isSignedIn && businessLoading)) {
-    return <div className="min-h-[100dvh] flex items-center justify-center"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
+    return (
+      <div className="min-h-[100dvh] flex items-center justify-center">
+        <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
+      </div>
+    );
   }
 
   if (!isSignedIn) {
@@ -174,14 +188,16 @@ function DashboardRouter() {
   return (
     <ProtectedRoute>
       <DashboardLayout>
-        <Switch>
-          <Route path="/dashboard" component={DashboardHome} />
-          <Route path="/dashboard/services" component={DashboardServices} />
-          <Route path="/dashboard/availability" component={DashboardAvailability} />
-          <Route path="/dashboard/bookings" component={DashboardBookings} />
-          <Route path="/dashboard/settings" component={DashboardSettings} />
-          <Route component={NotFound} />
-        </Switch>
+        <ErrorBoundary>
+          <Switch>
+            <Route path="/dashboard" component={DashboardHome} />
+            <Route path="/dashboard/services" component={DashboardServices} />
+            <Route path="/dashboard/availability" component={DashboardAvailability} />
+            <Route path="/dashboard/bookings" component={DashboardBookings} />
+            <Route path="/dashboard/settings" component={DashboardSettings} />
+            <Route component={NotFound} />
+          </Switch>
+        </ErrorBoundary>
       </DashboardLayout>
     </ProtectedRoute>
   );
@@ -205,6 +221,7 @@ function ClerkProviderWithRoutes() {
         <Switch>
           <Route path="/" component={HomeRedirect} />
           <Route path="/pricing" component={PricingPage} />
+          <Route path="/unauthorized" component={UnauthorizedPage} />
           <Route path="/sign-in/*?" component={SignInPage} />
           <Route path="/sign-up/*?" component={SignUpPage} />
           <Route path="/book/:slug/payment/success" component={BookPaymentSuccessPage} />
@@ -221,12 +238,14 @@ function ClerkProviderWithRoutes() {
 
 function App() {
   return (
-    <TooltipProvider>
-      <WouterRouter base={basePath}>
-        <ClerkProviderWithRoutes />
-      </WouterRouter>
-      <Toaster />
-    </TooltipProvider>
+    <ErrorBoundary>
+      <TooltipProvider>
+        <WouterRouter base={basePath}>
+          <ClerkProviderWithRoutes />
+        </WouterRouter>
+        <Toaster />
+      </TooltipProvider>
+    </ErrorBoundary>
   );
 }
 

@@ -1,0 +1,43 @@
+# ─── Stage 1: Build ───────────────────────────────────────────────────────────
+FROM node:24-alpine AS builder
+
+RUN npm install -g pnpm@10
+
+WORKDIR /app
+
+# Copy workspace manifest files first for layer caching
+COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
+
+# Copy all package.json files for workspace detection
+COPY lib/db/package.json                 ./lib/db/
+COPY lib/api-zod/package.json            ./lib/api-zod/
+COPY lib/api-client-react/package.json   ./lib/api-client-react/
+COPY lib/api-spec/package.json           ./lib/api-spec/
+COPY scripts/package.json                ./scripts/
+COPY artifacts/api-server/package.json   ./artifacts/api-server/
+
+RUN pnpm install --frozen-lockfile
+
+# Copy source
+COPY lib/                   ./lib/
+COPY artifacts/api-server/  ./artifacts/api-server/
+
+# Build (esbuild bundles everything into dist/)
+RUN pnpm --filter @workspace/api-server run build
+
+# ─── Stage 2: Production image ────────────────────────────────────────────────
+FROM node:24-alpine AS runner
+
+WORKDIR /app/artifacts/api-server
+
+# Only copy the bundled output — esbuild includes all dependencies
+COPY --from=builder /app/artifacts/api-server/dist ./dist
+
+ENV NODE_ENV=production
+
+EXPOSE 8080
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD wget -qO- http://localhost:8080/api/healthz || exit 1
+
+CMD ["node", "--enable-source-maps", "dist/index.mjs"]
