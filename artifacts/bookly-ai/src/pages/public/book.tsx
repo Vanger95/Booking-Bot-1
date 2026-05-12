@@ -1,75 +1,182 @@
 import React, { useState } from "react";
 import { useParams, useLocation } from "wouter";
-import { useGetPublicBusiness, useGetPublicServices, useGetAvailableSlots, useCreatePublicBooking, getGetAvailableSlotsQueryKey } from "@workspace/api-client-react";
-import { MapPin, Phone, Mail, Clock, ChevronLeft, ChevronRight, Calendar } from "lucide-react";
+import { useForm } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { z } from "zod";
+import {
+  useGetPublicBusiness,
+  useGetPublicServices,
+  useGetAvailableSlots,
+  useCreatePublicBooking,
+  getGetAvailableSlotsQueryKey,
+} from "@workspace/api-client-react";
+import type { Service } from "@workspace/api-client-react";
+import {
+  MapPin,
+  Phone,
+  Mail,
+  Clock,
+  ChevronLeft,
+  ChevronRight,
+  Calendar,
+  AlertCircle,
+  CalendarX,
+  Ban,
+  CheckCircle2,
+} from "lucide-react";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
-function pad(n: number) { return String(n).padStart(2, "0"); }
+// ─── Zod schema for step 3 ─────────────────────────────────────────────────
+
+const detailsSchema = z.object({
+  customerName: z
+    .string()
+    .min(2, "Please enter your full name")
+    .max(100, "Name is too long"),
+  customerEmail: z
+    .string()
+    .min(1, "Email address is required")
+    .email("Please enter a valid email address"),
+  customerPhone: z
+    .string()
+    .max(30, "Phone number is too long")
+    .optional()
+    .or(z.literal("")),
+  notes: z
+    .string()
+    .max(500, "Notes must be under 500 characters")
+    .optional()
+    .or(z.literal("")),
+});
+
+type DetailsForm = z.infer<typeof detailsSchema>;
+
+// ─── Helpers ───────────────────────────────────────────────────────────────
+
+function pad(n: number) {
+  return String(n).padStart(2, "0");
+}
 
 function formatDate(dateStr: string) {
   const d = new Date(dateStr + "T00:00:00");
-  return d.toLocaleDateString("en-GB", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+  return d.toLocaleDateString("en-GB", {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  });
 }
 
-function getDaysInMonth(year: number, month: number) {
-  return new Date(year, month + 1, 0).getDate();
+function formatDateShort(dateStr: string) {
+  const d = new Date(dateStr + "T00:00:00");
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
-function getFirstDayOfMonth(year: number, month: number) {
-  return new Date(year, month, 1).getDay();
+function toMinutes(time: string) {
+  const [h, m] = time.split(":").map(Number);
+  return h * 60 + m;
 }
 
-function CalendarPicker({ value, onChange, minDate }: { value: string; onChange: (d: string) => void; minDate: string }) {
+function nowMinutes() {
+  const now = new Date();
+  return now.getHours() * 60 + now.getMinutes();
+}
+
+// ─── Calendar ─────────────────────────────────────────────────────────────
+
+function CalendarPicker({
+  value,
+  onChange,
+  minDate,
+}: {
+  value: string;
+  onChange: (d: string) => void;
+  minDate: string;
+}) {
   const today = new Date();
   const [view, setView] = useState({ year: today.getFullYear(), month: today.getMonth() });
-  const days = getDaysInMonth(view.year, view.month);
-  const firstDay = getFirstDayOfMonth(view.year, view.month);
-  // Adjust so Monday = 0
-  const offset = (firstDay + 6) % 7;
+  const days = new Date(view.year, view.month + 1, 0).getDate();
+  const rawFirst = new Date(view.year, view.month, 1).getDay();
+  const offset = (rawFirst + 6) % 7; // Monday = 0
 
-  const prevMonth = () => setView(v => {
-    if (v.month === 0) return { year: v.year - 1, month: 11 };
-    return { ...v, month: v.month - 1 };
-  });
-  const nextMonth = () => setView(v => {
-    if (v.month === 11) return { year: v.year + 1, month: 0 };
-    return { ...v, month: v.month + 1 };
-  });
+  const prevMonth = () =>
+    setView((v) =>
+      v.month === 0 ? { year: v.year - 1, month: 11 } : { ...v, month: v.month - 1 },
+    );
+  const nextMonth = () =>
+    setView((v) =>
+      v.month === 11 ? { year: v.year + 1, month: 0 } : { ...v, month: v.month + 1 },
+    );
 
-  const monthName = new Date(view.year, view.month, 1).toLocaleString("en-GB", { month: "long", year: "numeric" });
+  const monthLabel = new Date(view.year, view.month, 1).toLocaleString("en-GB", {
+    month: "long",
+    year: "numeric",
+  });
 
   return (
-    <div className="bg-white rounded-xl border border-gray-200 p-4 w-full max-w-xs">
-      <div className="flex items-center justify-between mb-4">
-        <button onClick={prevMonth} className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors"><ChevronLeft className="h-4 w-4" /></button>
-        <span className="text-sm font-semibold">{monthName}</span>
-        <button onClick={nextMonth} className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors"><ChevronRight className="h-4 w-4" /></button>
+    <div className="bg-white rounded-xl border border-gray-200 p-4 w-full">
+      {/* Month nav */}
+      <div className="flex items-center justify-between mb-3">
+        <button
+          type="button"
+          onClick={prevMonth}
+          className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors"
+          aria-label="Previous month"
+        >
+          <ChevronLeft className="h-4 w-4" />
+        </button>
+        <span className="text-sm font-semibold text-foreground">{monthLabel}</span>
+        <button
+          type="button"
+          onClick={nextMonth}
+          className="p-1.5 hover:bg-gray-100 rounded-lg transition-colors"
+          aria-label="Next month"
+        >
+          <ChevronRight className="h-4 w-4" />
+        </button>
       </div>
-      <div className="grid grid-cols-7 gap-0.5 mb-1">
-        {["Mo","Tu","We","Th","Fr","Sa","Su"].map(d => (
-          <div key={d} className="text-center text-[10px] font-semibold text-muted-foreground py-1">{d}</div>
+
+      {/* Day headers */}
+      <div className="grid grid-cols-7 mb-1">
+        {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => (
+          <div key={d} className="text-center text-[10px] font-semibold text-muted-foreground py-1">
+            {d}
+          </div>
         ))}
       </div>
+
+      {/* Day cells */}
       <div className="grid grid-cols-7 gap-0.5">
-        {Array.from({ length: offset }).map((_, i) => <div key={`e-${i}`} />)}
+        {Array.from({ length: offset }).map((_, i) => (
+          <div key={`empty-${i}`} />
+        ))}
         {Array.from({ length: days }).map((_, i) => {
           const day = i + 1;
           const dateStr = `${view.year}-${pad(view.month + 1)}-${pad(day)}`;
-          const isToday = dateStr === new Date().toISOString().split("T")[0];
           const isPast = dateStr < minDate;
+          const isToday = dateStr === minDate;
           const isSelected = dateStr === value;
+
           return (
             <button
               key={day}
+              type="button"
               disabled={isPast}
               onClick={() => onChange(dateStr)}
-              className={`text-xs py-1.5 rounded-lg transition-colors font-medium ${
-                isSelected ? "bg-primary text-primary-foreground"
-                : isPast ? "text-gray-300 cursor-not-allowed"
-                : isToday ? "bg-primary/10 text-primary hover:bg-primary/20"
-                : "hover:bg-gray-100 text-foreground"
-              }`}
+              className={[
+                "text-xs py-2 rounded-lg transition-colors font-medium",
+                isSelected
+                  ? "bg-primary text-primary-foreground"
+                  : isPast
+                    ? "text-gray-300 cursor-not-allowed"
+                    : isToday
+                      ? "ring-1 ring-primary text-primary hover:bg-primary/10"
+                      : "hover:bg-gray-100 text-foreground",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              data-testid={`cal-day-${dateStr}`}
             >
               {day}
             </button>
@@ -80,260 +187,627 @@ function CalendarPicker({ value, onChange, minDate }: { value: string; onChange:
   );
 }
 
+// ─── Empty / error states ──────────────────────────────────────────────────
+
+function EmptyState({
+  icon: Icon,
+  title,
+  body,
+  action,
+}: {
+  icon: React.ElementType;
+  title: string;
+  body: string;
+  action?: React.ReactNode;
+}) {
+  return (
+    <div className="bg-white border border-gray-100 rounded-xl py-10 px-6 text-center shadow-sm">
+      <div className="inline-flex items-center justify-center h-12 w-12 rounded-full bg-muted mb-4">
+        <Icon className="h-5 w-5 text-muted-foreground" />
+      </div>
+      <p className="font-semibold text-foreground mb-1">{title}</p>
+      <p className="text-sm text-muted-foreground leading-relaxed max-w-xs mx-auto">{body}</p>
+      {action && <div className="mt-4">{action}</div>}
+    </div>
+  );
+}
+
+function ErrorBanner({ message, onDismiss }: { message: string; onDismiss?: () => void }) {
+  return (
+    <div className="flex items-start gap-3 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 mb-4">
+      <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+      <p className="text-sm flex-1">{message}</p>
+      {onDismiss && (
+        <button onClick={onDismiss} className="text-red-500 hover:text-red-700 text-xs font-medium">
+          Dismiss
+        </button>
+      )}
+    </div>
+  );
+}
+
+// ─── Step indicator ────────────────────────────────────────────────────────
+
+function StepIndicator({ step }: { step: 1 | 2 | 3 }) {
+  const steps = ["Service", "Date & Time", "Your details"];
+  return (
+    <div className="flex items-center gap-1 mb-6">
+      {steps.map((label, i) => {
+        const n = i + 1;
+        const done = n < step;
+        const active = n === step;
+        return (
+          <React.Fragment key={label}>
+            <div
+              className={`flex items-center gap-1.5 text-xs font-medium ${active || done ? "text-primary" : "text-muted-foreground"}`}
+            >
+              <span
+                className={`h-5 w-5 rounded-full flex items-center justify-center text-[10px] font-bold transition-colors ${
+                  done
+                    ? "bg-primary text-primary-foreground"
+                    : active
+                      ? "bg-primary text-primary-foreground"
+                      : "bg-gray-200 text-gray-400"
+                }`}
+              >
+                {done ? <CheckCircle2 className="h-3 w-3" /> : n}
+              </span>
+              <span className="hidden sm:inline">{label}</span>
+            </div>
+            {i < 2 && <div className={`flex-1 h-px transition-colors ${done ? "bg-primary" : "bg-gray-200"}`} />}
+          </React.Fragment>
+        );
+      })}
+    </div>
+  );
+}
+
+// ─── Service card ──────────────────────────────────────────────────────────
+
+function ServiceCard({
+  service,
+  onSelect,
+}: {
+  service: Service;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      className="w-full text-left bg-white border border-gray-200 hover:border-primary hover:shadow-md rounded-xl p-5 transition-all group"
+      data-testid={`service-${service.id}`}
+    >
+      <div className="flex items-start justify-between gap-4">
+        <div className="flex-1 min-w-0">
+          <h3 className="font-semibold text-foreground group-hover:text-primary transition-colors">
+            {service.name}
+          </h3>
+          {service.description && (
+            <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{service.description}</p>
+          )}
+          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mt-2">
+            <Clock className="h-3.5 w-3.5" />
+            {service.durationMinutes} min
+          </span>
+        </div>
+        <div className="shrink-0 text-right">
+          <span className="text-xl font-bold text-primary">
+            £{parseFloat(service.price).toFixed(2)}
+          </span>
+        </div>
+      </div>
+    </button>
+  );
+}
+
+// ─── Field error ───────────────────────────────────────────────────────────
+
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return (
+    <p className="flex items-center gap-1 text-xs text-red-600 mt-1.5">
+      <AlertCircle className="h-3 w-3 shrink-0" />
+      {message}
+    </p>
+  );
+}
+
+// ─── Main page ─────────────────────────────────────────────────────────────
+
 export default function PublicBookingPage() {
   const { slug } = useParams<{ slug: string }>();
   const [, setLocation] = useLocation();
 
-  const [step, setStep] = useState<"service" | "datetime" | "details">("service");
-  const [selectedService, setSelectedService] = useState<number | null>(null);
+  const [step, setStep] = useState<1 | 2 | 3>(1);
+  const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [selectedDate, setSelectedDate] = useState("");
   const [selectedSlot, setSelectedSlot] = useState<{ startTime: string; endTime: string } | null>(null);
-  const [form, setForm] = useState({ customerName: "", customerEmail: "", customerPhone: "", notes: "" });
+  const [submitError, setSubmitError] = useState<string | null>(null);
 
   const today = new Date().toISOString().split("T")[0];
 
+  // ── Queries ──
   const { data: business, isLoading: bizLoading, error: bizError } = useGetPublicBusiness(slug!);
   const { data: services, isLoading: svcLoading } = useGetPublicServices(slug!);
-  const { data: slots, isLoading: slotsLoading } = useGetAvailableSlots(
+  const {
+    data: slots,
+    isLoading: slotsLoading,
+    isFetching: slotsFetching,
+  } = useGetAvailableSlots(
     slug!,
-    { serviceId: selectedService ?? 0, date: selectedDate },
-    { query: { enabled: !!selectedDate && !!selectedService, queryKey: getGetAvailableSlotsQueryKey(slug!, { serviceId: selectedService ?? 0, date: selectedDate }) } }
+    { serviceId: selectedService?.id ?? 0, date: selectedDate },
+    {
+      query: {
+        enabled: !!selectedDate && !!selectedService,
+        queryKey: getGetAvailableSlotsQueryKey(slug!, {
+          serviceId: selectedService?.id ?? 0,
+          date: selectedDate,
+        }),
+      },
+    },
   );
+
   const createBooking = useCreatePublicBooking();
 
-  if (bizLoading) return <div className="min-h-[100dvh] flex items-center justify-center"><div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" /></div>;
-  if (bizError || !business) return (
-    <div className="min-h-[100dvh] flex items-center justify-center text-center p-4">
-      <div>
-        <h1 className="text-2xl font-bold text-foreground mb-2">Business not found</h1>
-        <p className="text-muted-foreground">This booking page doesn't exist or has been removed.</p>
-      </div>
-    </div>
+  // ── react-hook-form ──
+  const {
+    register,
+    handleSubmit,
+    formState: { errors, isSubmitting },
+  } = useForm<DetailsForm>({
+    resolver: zodResolver(detailsSchema),
+  });
+
+  // ── Slot filtering: hide past slots when the selected date is today ──
+  const isToday = selectedDate === today;
+  const currentMinutes = nowMinutes();
+  const visibleSlots = (slots ?? []).filter(
+    (s) => !isToday || toMinutes(s.startTime) > currentMinutes,
   );
 
-  const selectedServiceData = services?.find(s => s.id === selectedService);
+  // Distinguish "closed this day" vs "all booked / no remaining slots"
+  const slotsAvailable = visibleSlots.filter((s) => s.available);
+  const isClosed = !!selectedDate && !slotsLoading && !slotsFetching && (slots ?? []).length === 0;
+  const isFullyBooked =
+    !!selectedDate && !slotsLoading && !slotsFetching && (slots ?? []).length > 0 && slotsAvailable.length === 0;
 
-  async function handleSubmit(e: React.FormEvent) {
-    e.preventDefault();
+  // ── Form submit ──
+  async function onSubmit(data: DetailsForm) {
     if (!selectedService || !selectedDate || !selectedSlot || !business) return;
-    const booking = await createBooking.mutateAsync({
-      data: {
-        businessId: business.id,
-        serviceId: selectedService,
-        customerName: form.customerName,
-        customerEmail: form.customerEmail,
-        customerPhone: form.customerPhone || undefined,
-        notes: form.notes || undefined,
-        bookingDate: selectedDate,
-        startTime: selectedSlot.startTime,
-      },
-    });
-    setLocation(`${basePath}/book/${slug}/confirm`, {
-      state: { booking, business, service: selectedServiceData },
-    });
+    setSubmitError(null);
+
+    try {
+      const booking = await createBooking.mutateAsync({
+        data: {
+          businessId: business.id,
+          serviceId: selectedService.id,
+          customerName: data.customerName,
+          customerEmail: data.customerEmail,
+          customerPhone: data.customerPhone || undefined,
+          notes: data.notes || undefined,
+          bookingDate: selectedDate,
+          startTime: selectedSlot.startTime,
+        },
+      });
+
+      setLocation(`${basePath}/book/${slug}/confirm`, {
+        state: { booking, business, service: selectedService },
+      });
+    } catch (err: any) {
+      const code = err?.response?.data?.error ?? err?.data?.error;
+      const msg = err?.response?.data?.message ?? err?.data?.message;
+
+      if (code === "SLOT_TAKEN") {
+        setSubmitError(
+          msg ?? "This time slot was just taken by someone else. Please go back and choose another time.",
+        );
+        // Send user back to re-pick a slot
+        setSelectedSlot(null);
+        setStep(2);
+      } else if (code === "VALIDATION_ERROR") {
+        setSubmitError("Some details weren't valid. Please check your entries and try again.");
+      } else {
+        setSubmitError(
+          msg ?? "Something went wrong. Please check your connection and try again.",
+        );
+      }
+    }
   }
 
-  const stepNum = step === "service" ? 1 : step === "datetime" ? 2 : 3;
+  // ─── Loading / error screens ───────────────────────────────────────────
+
+  if (bizLoading) {
+    return (
+      <div className="min-h-[100dvh] flex items-center justify-center bg-gray-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="animate-spin h-8 w-8 border-4 border-primary border-t-transparent rounded-full" />
+          <p className="text-sm text-muted-foreground">Loading booking page…</p>
+        </div>
+      </div>
+    );
+  }
+
+  if (bizError || !business) {
+    return (
+      <div className="min-h-[100dvh] bg-gray-50 flex flex-col">
+        <header className="bg-white border-b border-gray-100 py-4 px-4">
+          <div className="max-w-2xl mx-auto">
+            <img src={`${basePath}/logo.svg`} alt="BooklyAI" className="h-7" />
+          </div>
+        </header>
+        <div className="flex-1 flex items-center justify-center px-4 py-12 text-center">
+          <div className="max-w-sm">
+            <div className="inline-flex items-center justify-center h-14 w-14 rounded-full bg-red-100 mb-4">
+              <Ban className="h-6 w-6 text-red-500" />
+            </div>
+            <h1 className="text-xl font-bold text-foreground mb-2">Booking page not found</h1>
+            <p className="text-sm text-muted-foreground">
+              This link may have expired or the business is no longer taking bookings online.
+            </p>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // ─── Page ─────────────────────────────────────────────────────────────
 
   return (
     <div className="min-h-[100dvh] bg-gray-50 font-sans">
       {/* Header */}
-      <header className="bg-white border-b border-gray-100 py-4 px-4">
-        <div className="max-w-2xl mx-auto flex items-center gap-4">
+      <header className="bg-white border-b border-gray-100 py-3 px-4 sticky top-0 z-20">
+        <div className="max-w-2xl mx-auto">
           <img src={`${basePath}/logo.svg`} alt="BooklyAI" className="h-7" />
         </div>
       </header>
 
-      <div className="max-w-2xl mx-auto px-4 py-8">
-        {/* Business info */}
-        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-6 mb-6">
-          <h1 className="text-2xl font-bold text-foreground">{business.name}</h1>
-          {business.industry && <p className="text-sm text-muted-foreground mt-0.5">{business.industry}</p>}
-          {business.description && <p className="text-sm text-foreground/80 mt-3 leading-relaxed">{business.description}</p>}
-          <div className="flex flex-wrap gap-4 mt-4">
-            {business.address && <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><MapPin className="h-3.5 w-3.5 shrink-0" />{business.address}</span>}
-            {business.phone && <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Phone className="h-3.5 w-3.5 shrink-0" />{business.phone}</span>}
-            {business.email && <span className="flex items-center gap-1.5 text-xs text-muted-foreground"><Mail className="h-3.5 w-3.5 shrink-0" />{business.email}</span>}
+      <div className="max-w-2xl mx-auto px-4 py-6 sm:py-8">
+
+        {/* Business card */}
+        <div className="bg-white rounded-2xl border border-gray-100 shadow-sm p-5 mb-6">
+          <h1 className="text-xl font-bold text-foreground">{business.name}</h1>
+          {business.industry && (
+            <p className="text-xs text-muted-foreground mt-0.5 font-medium">{business.industry}</p>
+          )}
+          {business.description && (
+            <p className="text-sm text-foreground/80 mt-2 leading-relaxed">{business.description}</p>
+          )}
+          <div className="flex flex-wrap gap-3 mt-3">
+            {business.address && (
+              <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                <MapPin className="h-3.5 w-3.5 shrink-0 text-primary/60" />
+                {business.address}
+              </span>
+            )}
+            {business.phone && (
+              <a
+                href={`tel:${business.phone}`}
+                className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+              >
+                <Phone className="h-3.5 w-3.5 shrink-0 text-primary/60" />
+                {business.phone}
+              </a>
+            )}
+            {business.email && (
+              <a
+                href={`mailto:${business.email}`}
+                className="flex items-center gap-1.5 text-xs text-muted-foreground hover:text-primary transition-colors"
+              >
+                <Mail className="h-3.5 w-3.5 shrink-0 text-primary/60" />
+                {business.email}
+              </a>
+            )}
           </div>
         </div>
 
         {/* Step indicator */}
-        <div className="flex items-center gap-2 mb-6">
-          {["Service", "Date & Time", "Your details"].map((label, i) => (
-            <React.Fragment key={label}>
-              <div className={`flex items-center gap-1.5 text-xs font-medium ${i + 1 <= stepNum ? "text-primary" : "text-muted-foreground"}`}>
-                <span className={`h-5 w-5 rounded-full flex items-center justify-center text-[10px] font-bold ${i + 1 < stepNum ? "bg-primary text-primary-foreground" : i + 1 === stepNum ? "bg-primary text-primary-foreground" : "bg-gray-200 text-gray-500"}`}>{i + 1}</span>
-                <span className="hidden sm:inline">{label}</span>
-              </div>
-              {i < 2 && <div className={`flex-1 h-px ${i + 1 < stepNum ? "bg-primary" : "bg-gray-200"}`} />}
-            </React.Fragment>
-          ))}
-        </div>
+        <StepIndicator step={step} />
 
-        {/* Step 1: Service */}
-        {step === "service" && (
-          <div>
+        {/* Global error banner */}
+        {submitError && (
+          <ErrorBanner message={submitError} onDismiss={() => setSubmitError(null)} />
+        )}
+
+        {/* ── Step 1: Service selection ─────────────────────────────────── */}
+        {step === 1 && (
+          <div data-testid="step-service">
             <h2 className="text-lg font-semibold text-foreground mb-4">Choose a service</h2>
+
             {svcLoading ? (
-              <div className="space-y-3">{[1,2,3].map(i => <div key={i} className="h-24 bg-gray-100 rounded-xl animate-pulse" />)}</div>
+              <div className="space-y-3">
+                {[1, 2, 3].map((i) => (
+                  <div key={i} className="h-24 bg-white border border-gray-100 rounded-xl animate-pulse" />
+                ))}
+              </div>
             ) : (services ?? []).length === 0 ? (
-              <p className="text-muted-foreground text-sm">No services available at this time.</p>
+              <EmptyState
+                icon={CalendarX}
+                title="No services available"
+                body="This business hasn't added any bookable services yet. Please check back later or contact them directly."
+              />
             ) : (
               <div className="space-y-3">
-                {(services ?? []).map(s => (
-                  <button
+                {(services ?? []).map((s) => (
+                  <ServiceCard
                     key={s.id}
-                    onClick={() => { setSelectedService(s.id); setStep("datetime"); }}
-                    className="w-full text-left bg-white border border-gray-200 hover:border-primary rounded-xl p-5 transition-all shadow-sm hover:shadow-md group"
-                    data-testid={`service-${s.id}`}
-                  >
-                    <div className="flex items-start justify-between gap-4">
-                      <div className="flex-1 min-w-0">
-                        <h3 className="font-semibold text-foreground group-hover:text-primary transition-colors">{s.name}</h3>
-                        {s.description && <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{s.description}</p>}
-                        <div className="flex items-center gap-3 mt-2">
-                          <span className="flex items-center gap-1 text-xs text-muted-foreground"><Clock className="h-3.5 w-3.5" />{s.durationMinutes} min</span>
-                        </div>
-                      </div>
-                      <span className="text-lg font-bold text-primary shrink-0">£{parseFloat(s.price).toFixed(2)}</span>
-                    </div>
-                  </button>
+                    service={s}
+                    onSelect={() => {
+                      setSelectedService(s);
+                      setSelectedDate("");
+                      setSelectedSlot(null);
+                      setStep(2);
+                    }}
+                  />
                 ))}
               </div>
             )}
           </div>
         )}
 
-        {/* Step 2: Date & Time */}
-        {step === "datetime" && selectedServiceData && (
-          <div>
-            <button onClick={() => setStep("service")} className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4 transition-colors">
-              <ChevronLeft className="h-4 w-4" /> Back to services
+        {/* ── Step 2: Date & time ────────────────────────────────────────── */}
+        {step === 2 && selectedService && (
+          <div data-testid="step-datetime">
+            {/* Back */}
+            <button
+              type="button"
+              onClick={() => setStep(1)}
+              className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4 transition-colors"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Back to services
             </button>
-            <div className="bg-white border border-gray-100 rounded-xl p-4 mb-5 shadow-sm">
-              <p className="text-xs text-muted-foreground font-medium">Selected service</p>
-              <p className="font-semibold text-foreground mt-0.5">{selectedServiceData.name}</p>
-              <p className="text-xs text-muted-foreground">{selectedServiceData.durationMinutes} min · £{parseFloat(selectedServiceData.price).toFixed(2)}</p>
+
+            {/* Selected service chip */}
+            <div className="bg-white border border-gray-100 rounded-xl p-4 mb-5 shadow-sm flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-xs text-muted-foreground font-medium">Selected service</p>
+                <p className="font-semibold text-foreground truncate mt-0.5">{selectedService.name}</p>
+                <p className="text-xs text-muted-foreground">
+                  {selectedService.durationMinutes} min · £{parseFloat(selectedService.price).toFixed(2)}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setStep(1)}
+                className="text-xs font-medium text-primary hover:underline shrink-0"
+              >
+                Change
+              </button>
             </div>
-            <h2 className="text-lg font-semibold text-foreground mb-4">Pick a date</h2>
-            <div className="flex flex-col sm:flex-row gap-6">
-              <CalendarPicker value={selectedDate} onChange={(d) => { setSelectedDate(d); setSelectedSlot(null); }} minDate={today} />
-              <div className="flex-1">
-                {selectedDate ? (
-                  <>
-                    <h3 className="text-sm font-semibold text-foreground mb-3">{formatDate(selectedDate)}</h3>
-                    {slotsLoading ? (
-                      <div className="grid grid-cols-3 gap-2">{[1,2,3,4,5,6].map(i => <div key={i} className="h-10 bg-gray-100 rounded-lg animate-pulse" />)}</div>
-                    ) : (slots ?? []).length === 0 ? (
-                      <p className="text-sm text-muted-foreground">No available slots on this date.</p>
-                    ) : (
-                      <div className="grid grid-cols-3 gap-2">
-                        {(slots ?? []).map(slot => (
-                          <button
-                            key={slot.startTime}
-                            disabled={!slot.available}
-                            onClick={() => { setSelectedSlot(slot); setStep("details"); }}
-                            className={`py-2 px-3 rounded-lg text-sm font-medium transition-all ${
-                              slot.available
-                                ? selectedSlot?.startTime === slot.startTime
-                                  ? "bg-primary text-primary-foreground"
-                                  : "bg-white border border-gray-200 text-foreground hover:border-primary"
-                                : "bg-gray-50 text-gray-300 cursor-not-allowed border border-gray-100 line-through"
-                            }`}
-                            data-testid={`slot-${slot.startTime}`}
-                          >
-                            {slot.startTime}
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </>
+
+            <h2 className="text-lg font-semibold text-foreground mb-4">Pick a date and time</h2>
+
+            <div className="grid sm:grid-cols-[auto_1fr] gap-5 items-start">
+              {/* Calendar */}
+              <div className="sm:w-[260px]">
+                <CalendarPicker
+                  value={selectedDate}
+                  onChange={(d) => {
+                    setSelectedDate(d);
+                    setSelectedSlot(null);
+                    setSubmitError(null);
+                  }}
+                  minDate={today}
+                />
+              </div>
+
+              {/* Time slots panel */}
+              <div className="min-h-[160px]">
+                {!selectedDate ? (
+                  <div className="bg-white border border-gray-100 rounded-xl p-6 text-center h-full flex flex-col items-center justify-center">
+                    <Calendar className="h-8 w-8 text-muted-foreground/40 mb-2" />
+                    <p className="text-sm text-muted-foreground">Select a date to see available times</p>
+                  </div>
+                ) : slotsLoading || slotsFetching ? (
+                  <div>
+                    <div className="h-4 w-32 bg-gray-100 rounded animate-pulse mb-3" />
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {[1, 2, 3, 4, 5, 6].map((i) => (
+                        <div key={i} className="h-10 bg-gray-100 rounded-lg animate-pulse" />
+                      ))}
+                    </div>
+                  </div>
+                ) : isClosed ? (
+                  <EmptyState
+                    icon={CalendarX}
+                    title="Closed this day"
+                    body={`${business.name} isn't available on ${formatDateShort(selectedDate)}. Try a different date.`}
+                  />
+                ) : isFullyBooked ? (
+                  <EmptyState
+                    icon={Ban}
+                    title="Fully booked"
+                    body={`All slots on ${formatDateShort(selectedDate)} are taken. Please choose another date.`}
+                  />
                 ) : (
-                  <p className="text-sm text-muted-foreground pt-2">Select a date to see available times.</p>
+                  <div>
+                    <p className="text-sm font-semibold text-foreground mb-3">
+                      {formatDate(selectedDate)}
+                    </p>
+                    <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
+                      {visibleSlots.map((slot) => (
+                        <button
+                          key={slot.startTime}
+                          type="button"
+                          disabled={!slot.available}
+                          onClick={() => {
+                            setSelectedSlot(slot);
+                            setSubmitError(null);
+                            setStep(3);
+                          }}
+                          className={[
+                            "py-2.5 px-2 rounded-lg text-sm font-medium transition-all",
+                            slot.available
+                              ? selectedSlot?.startTime === slot.startTime
+                                ? "bg-primary text-primary-foreground shadow-sm"
+                                : "bg-white border border-gray-200 text-foreground hover:border-primary hover:shadow-sm"
+                              : "bg-gray-50 text-gray-300 cursor-not-allowed border border-gray-100 line-through",
+                          ]
+                            .join(" ")}
+                          data-testid={`slot-${slot.startTime}`}
+                          title={slot.available ? `Book ${slot.startTime}` : "Already booked"}
+                        >
+                          {slot.startTime}
+                        </button>
+                      ))}
+                    </div>
+                    <p className="text-xs text-muted-foreground mt-3">
+                      {slotsAvailable.length} slot{slotsAvailable.length !== 1 ? "s" : ""} available
+                    </p>
+                  </div>
                 )}
               </div>
             </div>
           </div>
         )}
 
-        {/* Step 3: Customer details */}
-        {step === "details" && selectedServiceData && selectedSlot && (
-          <div>
-            <button onClick={() => setStep("datetime")} className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4 transition-colors">
-              <ChevronLeft className="h-4 w-4" /> Back
+        {/* ── Step 3: Customer details ───────────────────────────────────── */}
+        {step === 3 && selectedService && selectedSlot && (
+          <div data-testid="step-details">
+            {/* Back */}
+            <button
+              type="button"
+              onClick={() => setStep(2)}
+              className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4 transition-colors"
+            >
+              <ChevronLeft className="h-4 w-4" />
+              Back to times
             </button>
+
+            {/* Booking summary chip */}
             <div className="bg-primary/5 border border-primary/15 rounded-xl p-4 mb-5">
-              <p className="text-xs font-semibold text-primary uppercase tracking-wide mb-2">Booking summary</p>
-              <p className="font-semibold text-foreground">{selectedServiceData.name}</p>
-              <p className="text-sm text-muted-foreground">{formatDate(selectedDate)} · {selectedSlot.startTime} – {selectedSlot.endTime}</p>
-              <p className="text-sm font-semibold text-primary mt-1">£{parseFloat(selectedServiceData.price).toFixed(2)}</p>
-            </div>
-            <h2 className="text-lg font-semibold text-foreground mb-4">Your details</h2>
-            <form onSubmit={handleSubmit} className="space-y-4 bg-white border border-gray-100 rounded-xl p-6 shadow-sm">
-              <div className="grid sm:grid-cols-2 gap-4">
-                <div className="sm:col-span-2">
-                  <label className="block text-sm font-medium text-foreground mb-1.5">Full name *</label>
-                  <input
-                    type="text"
-                    required
-                    value={form.customerName}
-                    onChange={e => setForm(f => ({ ...f, customerName: e.target.value }))}
-                    placeholder="Jane Smith"
-                    className="w-full border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
-                    data-testid="customer-name-input"
-                  />
-                </div>
+              <p className="text-xs font-semibold text-primary uppercase tracking-wide mb-2">
+                Booking summary
+              </p>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
                 <div>
-                  <label className="block text-sm font-medium text-foreground mb-1.5">Email address *</label>
+                  <p className="font-semibold text-foreground">{selectedService.name}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {formatDate(selectedDate)} · {selectedSlot.startTime}–{selectedSlot.endTime}
+                  </p>
+                </div>
+                <p className="text-lg font-bold text-primary shrink-0">
+                  £{parseFloat(selectedService.price).toFixed(2)}
+                </p>
+              </div>
+            </div>
+
+            <h2 className="text-lg font-semibold text-foreground mb-4">Your details</h2>
+
+            <form
+              onSubmit={handleSubmit(onSubmit)}
+              noValidate
+              className="bg-white border border-gray-100 rounded-xl p-5 sm:p-6 shadow-sm space-y-4"
+            >
+              {/* Full name */}
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">
+                  Full name <span className="text-red-500">*</span>
+                </label>
+                <input
+                  {...register("customerName")}
+                  type="text"
+                  autoComplete="name"
+                  placeholder="Jane Smith"
+                  className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors ${
+                    errors.customerName ? "border-red-400 focus:border-red-400" : "border-border focus:border-primary"
+                  }`}
+                  data-testid="customer-name-input"
+                />
+                <FieldError message={errors.customerName?.message} />
+              </div>
+
+              <div className="grid sm:grid-cols-2 gap-4">
+                {/* Email */}
+                <div>
+                  <label className="block text-sm font-medium text-foreground mb-1.5">
+                    Email address <span className="text-red-500">*</span>
+                  </label>
                   <input
+                    {...register("customerEmail")}
                     type="email"
-                    required
-                    value={form.customerEmail}
-                    onChange={e => setForm(f => ({ ...f, customerEmail: e.target.value }))}
+                    autoComplete="email"
                     placeholder="jane@example.com"
-                    className="w-full border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors ${
+                      errors.customerEmail
+                        ? "border-red-400 focus:border-red-400"
+                        : "border-border focus:border-primary"
+                    }`}
                     data-testid="customer-email-input"
                   />
+                  <FieldError message={errors.customerEmail?.message} />
                 </div>
+
+                {/* Phone */}
                 <div>
-                  <label className="block text-sm font-medium text-foreground mb-1.5">Phone number</label>
+                  <label className="block text-sm font-medium text-foreground mb-1.5">
+                    Phone number
+                    <span className="text-muted-foreground font-normal ml-1">(optional)</span>
+                  </label>
                   <input
+                    {...register("customerPhone")}
                     type="tel"
-                    value={form.customerPhone}
-                    onChange={e => setForm(f => ({ ...f, customerPhone: e.target.value }))}
+                    autoComplete="tel"
                     placeholder="07700 900123"
-                    className="w-full border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors ${
+                      errors.customerPhone
+                        ? "border-red-400 focus:border-red-400"
+                        : "border-border focus:border-primary"
+                    }`}
                   />
-                </div>
-                <div className="sm:col-span-2">
-                  <label className="block text-sm font-medium text-foreground mb-1.5">Notes <span className="text-muted-foreground font-normal">(optional)</span></label>
-                  <textarea
-                    rows={3}
-                    value={form.notes}
-                    onChange={e => setForm(f => ({ ...f, notes: e.target.value }))}
-                    placeholder="Any special requests or information we should know..."
-                    className="w-full border border-border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary resize-none"
-                  />
+                  <FieldError message={errors.customerPhone?.message} />
                 </div>
               </div>
+
+              {/* Notes */}
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">
+                  Notes
+                  <span className="text-muted-foreground font-normal ml-1">(optional)</span>
+                </label>
+                <textarea
+                  {...register("notes")}
+                  rows={3}
+                  placeholder="Any special requests or information the business should know…"
+                  className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors resize-none ${
+                    errors.notes ? "border-red-400 focus:border-red-400" : "border-border focus:border-primary"
+                  }`}
+                />
+                <FieldError message={errors.notes?.message} />
+              </div>
+
+              {/* Submit */}
               <button
                 type="submit"
-                disabled={createBooking.isPending}
-                className="w-full bg-primary text-primary-foreground rounded-lg py-3 text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-60"
+                disabled={isSubmitting || createBooking.isPending}
+                className="w-full bg-primary text-primary-foreground rounded-lg py-3 text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
                 data-testid="confirm-booking-btn"
               >
-                {createBooking.isPending ? "Confirming..." : "Confirm booking"}
+                {isSubmitting || createBooking.isPending ? (
+                  <>
+                    <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    Confirming your booking…
+                  </>
+                ) : (
+                  "Confirm booking"
+                )}
               </button>
+
               <p className="text-xs text-center text-muted-foreground">
-                By booking, you agree to {business.name}'s cancellation policy.
+                By booking you confirm you have read{" "}
+                <span className="font-medium">{business.name}</span>'s cancellation policy.
               </p>
             </form>
           </div>
         )}
       </div>
 
-      <footer className="text-center py-8 text-xs text-muted-foreground">
-        Powered by <a href="/" className="text-primary hover:underline font-medium">BooklyAI</a>
+      <footer className="py-8 text-center text-xs text-muted-foreground">
+        Powered by{" "}
+        <a href="/" className="text-primary hover:underline font-medium">
+          BooklyAI
+        </a>
       </footer>
     </div>
   );
