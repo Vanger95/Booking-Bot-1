@@ -1,5 +1,5 @@
 import { Router, type IRouter } from "express";
-import { db, businessesTable, servicesTable, availabilityTable, bookingsTable } from "@workspace/db";
+import { db, businessesTable, servicesTable, availabilityTable, bookingsTable, paymentsTable } from "@workspace/db";
 import { eq, and, inArray } from "drizzle-orm";
 import * as z from "zod";
 import {
@@ -7,6 +7,7 @@ import {
   sendNewBookingNotificationToBusiness,
 } from "../lib/email";
 import { logger } from "../lib/logger";
+import { getStripe, getAppBaseUrl } from "../lib/stripe";
 
 const router: IRouter = Router();
 
@@ -43,6 +44,8 @@ router.get("/public/businesses/:slug", async (req: any, res) => {
       address: business.address,
       timezone: business.timezone,
       description: business.description,
+      depositRequired: business.depositRequired,
+      depositAmount: business.depositAmount?.toString() ?? null,
     });
   } catch (err) {
     req.log.error({ err }, "Error fetching public business");
@@ -120,10 +123,8 @@ router.get("/public/businesses/:slug/slots", async (req: any, res) => {
       )
       .limit(1);
 
-    // Return empty array when closed — client distinguishes "closed" (empty) vs "all booked" (all available:false)
     if (!availability) return res.json([] as { startTime: string; endTime: string; available: boolean }[]);
 
-    // Fetch all non-cancelled bookings for this date
     const existingBookings = await db
       .select({ startTime: bookingsTable.startTime })
       .from(bookingsTable)
@@ -131,13 +132,12 @@ router.get("/public/businesses/:slug/slots", async (req: any, res) => {
         and(
           eq(bookingsTable.businessId, business.id),
           eq(bookingsTable.bookingDate, date),
-          inArray(bookingsTable.status, ["pending", "confirmed"]),
+          inArray(bookingsTable.status, ["pending", "confirmed", "pending_payment"]),
         ),
       );
 
     const bookedTimes = new Set(existingBookings.map((b) => b.startTime));
 
-    // Compute slots from availability window and service duration
     const [startH, startM] = availability.startTime.split(":").map(Number);
     const [endH, endM] = availability.endTime.split(":").map(Number);
     const duration = service.durationMinutes;
@@ -172,7 +172,6 @@ router.get("/public/businesses/:slug/slots", async (req: any, res) => {
 
 router.post("/public/bookings", async (req: any, res) => {
   try {
-    // Validate request body
     const parsed = CreatePublicBookingSchema.safeParse(req.body);
     if (!parsed.success) {
       return res.status(400).json({
@@ -185,7 +184,6 @@ router.post("/public/bookings", async (req: any, res) => {
     const { businessId, serviceId, customerName, customerEmail, customerPhone, notes, bookingDate, startTime } =
       parsed.data;
 
-    // Verify the service belongs to this business and is active
     const [service] = await db
       .select()
       .from(servicesTable)
@@ -199,7 +197,14 @@ router.post("/public/bookings", async (req: any, res) => {
       .limit(1);
     if (!service) return res.status(404).json({ error: "Service not found" });
 
-    // Verify the date falls within available hours
+    // Fetch business early — needed for both payment check and email dispatch
+    const [business] = await db
+      .select()
+      .from(businessesTable)
+      .where(eq(businessesTable.id, businessId))
+      .limit(1);
+    if (!business) return res.status(404).json({ error: "Business not found" });
+
     const dateObj = new Date(bookingDate + "T00:00:00");
     const dayOfWeek = dateObj.getDay();
 
@@ -222,7 +227,6 @@ router.post("/public/bookings", async (req: any, res) => {
       });
     }
 
-    // Verify the requested start time is within the availability window
     const [slotH, slotM] = startTime.split(":").map(Number);
     const [avStartH, avStartM] = availability.startTime.split(":").map(Number);
     const [avEndH, avEndM] = availability.endTime.split(":").map(Number);
@@ -237,7 +241,6 @@ router.post("/public/bookings", async (req: any, res) => {
       });
     }
 
-    // Double-booking prevention: check if slot is already taken
     const [existing] = await db
       .select({ id: bookingsTable.id })
       .from(bookingsTable)
@@ -246,7 +249,7 @@ router.post("/public/bookings", async (req: any, res) => {
           eq(bookingsTable.businessId, businessId),
           eq(bookingsTable.bookingDate, bookingDate),
           eq(bookingsTable.startTime, startTime),
-          inArray(bookingsTable.status, ["pending", "confirmed"]),
+          inArray(bookingsTable.status, ["pending", "confirmed", "pending_payment"]),
         ),
       )
       .limit(1);
@@ -258,9 +261,14 @@ router.post("/public/bookings", async (req: any, res) => {
       });
     }
 
-    // Compute end time from service duration
     const endMin = slotMinutes + service.durationMinutes;
     const endTime = `${String(Math.floor(endMin / 60)).padStart(2, "0")}:${String(endMin % 60).padStart(2, "0")}`;
+
+    // Determine whether a deposit is required
+    const depositAmountFloat = parseFloat(business.depositAmount?.toString() ?? "0");
+    const requiresDeposit =
+      business.paymentsEnabled && business.depositRequired && depositAmountFloat > 0;
+    const bookingStatus = requiresDeposit ? "pending_payment" : "confirmed";
 
     const [booking] = await db
       .insert(bookingsTable)
@@ -274,60 +282,98 @@ router.post("/public/bookings", async (req: any, res) => {
         bookingDate,
         startTime,
         endTime,
-        status: "confirmed",
+        status: bookingStatus,
       })
       .returning();
 
-    // Respond immediately — emails are fire-and-forget and must not block the response
+    // ── Payment path ──────────────────────────────────────────────────────
+    if (requiresDeposit) {
+      try {
+        const stripe = getStripe();
+        const origin = getAppBaseUrl(req.headers.origin as string | undefined);
+        const depositPence = Math.round(depositAmountFloat * 100);
+
+        const session = await stripe.checkout.sessions.create({
+          mode: "payment",
+          line_items: [
+            {
+              price_data: {
+                currency: "gbp",
+                product_data: {
+                  name: `${service.name} — Deposit`,
+                  description: `Booking deposit for ${business.name}`,
+                },
+                unit_amount: depositPence,
+              },
+              quantity: 1,
+            },
+          ],
+          metadata: {
+            bookingId: String(booking.id),
+            businessId: String(businessId),
+          },
+          success_url: `${origin}/book/${business.slug}/payment/success?session_id={CHECKOUT_SESSION_ID}`,
+          cancel_url: `${origin}/book/${business.slug}/payment/cancel`,
+          expires_at: Math.floor(Date.now() / 1000) + 30 * 60,
+        });
+
+        await db.insert(paymentsTable).values({
+          bookingId: booking.id,
+          stripeSessionId: session.id,
+          amount: depositPence,
+          currency: "gbp",
+          status: "pending",
+        });
+
+        return res.status(201).json({
+          ...booking,
+          serviceName: service.name,
+          checkoutUrl: session.url,
+          createdAt: booking.createdAt.toISOString(),
+          updatedAt: booking.updatedAt.toISOString(),
+        });
+      } catch (stripeErr) {
+        req.log.error({ err: stripeErr }, "Stripe checkout session creation failed");
+        await db
+          .update(bookingsTable)
+          .set({ status: "cancelled", updatedAt: new Date() })
+          .where(eq(bookingsTable.id, booking.id));
+        return res.status(502).json({
+          error: "PAYMENT_UNAVAILABLE",
+          message: "Unable to create a payment session. Please try again or contact the business.",
+        });
+      }
+    }
+
+    // ── No-payment path (fire-and-forget emails) ───────────────────────────
     const responsePayload = {
       ...booking,
       serviceName: service.name,
+      checkoutUrl: null,
       createdAt: booking.createdAt.toISOString(),
       updatedAt: booking.updatedAt.toISOString(),
     };
 
-    // Dispatch emails after the response is sent
-    const bookingSnapshot = {
-      id: booking.id,
-      businessId,
-      serviceName: service.name,
-      customerName,
-      customerEmail,
-      bookingDate,
-      startTime,
-      endTime,
-      notes: notes ?? null,
-    };
-
     setImmediate(() => {
-      db.select({ name: businessesTable.name, email: businessesTable.email, address: businessesTable.address })
-        .from(businessesTable)
-        .where(eq(businessesTable.id, businessId))
-        .limit(1)
-        .then(([biz]) => {
-          const emailData = {
-            customerName: bookingSnapshot.customerName,
-            customerEmail: bookingSnapshot.customerEmail,
-            serviceName: bookingSnapshot.serviceName,
-            bookingDate: bookingSnapshot.bookingDate,
-            startTime: bookingSnapshot.startTime,
-            endTime: bookingSnapshot.endTime,
-            businessName: biz?.name ?? "the business",
-            businessEmail: biz?.email ?? null,
-            businessAddress: biz?.address ?? null,
-            notes: bookingSnapshot.notes,
-            bookingId: bookingSnapshot.id,
-          };
-          void Promise.all([
-            sendBookingConfirmationToCustomer(emailData),
-            biz?.email
-              ? sendNewBookingNotificationToBusiness(emailData, biz.email)
-              : Promise.resolve(),
-          ]);
-        })
-        .catch((err: unknown) => {
-          logger.error({ err }, "Failed to fetch business for email dispatch");
-        });
+      const emailData = {
+        customerName,
+        customerEmail,
+        serviceName: service.name,
+        bookingDate,
+        startTime,
+        endTime,
+        businessName: business.name,
+        businessEmail: business.email ?? null,
+        businessAddress: business.address ?? null,
+        notes: notes ?? null,
+        bookingId: booking.id,
+      };
+      void Promise.all([
+        sendBookingConfirmationToCustomer(emailData),
+        business.email
+          ? sendNewBookingNotificationToBusiness(emailData, business.email)
+          : Promise.resolve(),
+      ]);
     });
 
     return res.status(201).json(responsePayload);

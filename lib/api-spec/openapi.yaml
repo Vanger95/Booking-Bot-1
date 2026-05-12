@@ -21,6 +21,8 @@ tags:
     description: Public booking page endpoints
   - name: dashboard
     description: Dashboard stats and summaries
+  - name: payments
+    description: Payment and Stripe operations
 
 paths:
   /healthz:
@@ -433,7 +435,35 @@ paths:
           content:
             application/json:
               schema:
-                $ref: "#/components/schemas/Booking"
+                $ref: "#/components/schemas/PublicBookingResponse"
+
+  /public/chat:
+    post:
+      operationId: sendChatMessage
+      tags: [public]
+      summary: Send a message to the AI booking assistant (no auth required)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ChatRequest"
+      responses:
+        "200":
+          description: Assistant reply
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ChatResponse"
+
+  /stripe/webhook:
+    post:
+      operationId: stripeWebhook
+      tags: [payments]
+      summary: Stripe webhook endpoint (raw body, no auth)
+      responses:
+        "200":
+          description: Received
 
 components:
   schemas:
@@ -447,59 +477,67 @@ components:
     # ── Business ─────────────────────────────────────────────────────────
     Business:
       type: object
-      required: [id, clerkUserId, name, slug, email, timezone, createdAt, updatedAt]
+      required: [id, clerkUserId, name, slug, email, timezone, paymentsEnabled, depositRequired, createdAt, updatedAt]
       properties:
-        id:           { type: integer }
-        clerkUserId:  { type: string }
-        name:         { type: string }
-        slug:         { type: string }
-        industry:     { type: ["string", "null"] }
-        email:        { type: string }
-        phone:        { type: ["string", "null"] }
-        address:      { type: ["string", "null"] }
-        timezone:     { type: string }
-        description:  { type: ["string", "null"] }
-        createdAt:    { type: string }
-        updatedAt:    { type: string }
+        id:               { type: integer }
+        clerkUserId:      { type: string }
+        name:             { type: string }
+        slug:             { type: string }
+        industry:         { type: ["string", "null"] }
+        email:            { type: string }
+        phone:            { type: ["string", "null"] }
+        address:          { type: ["string", "null"] }
+        timezone:         { type: string }
+        description:      { type: ["string", "null"] }
+        paymentsEnabled:  { type: boolean }
+        depositRequired:  { type: boolean }
+        depositAmount:    { type: ["string", "null"] }
+        createdAt:        { type: string }
+        updatedAt:        { type: string }
 
     PublicBusiness:
       type: object
-      required: [id, name, slug, email, timezone]
+      required: [id, name, slug, email, timezone, depositRequired]
       properties:
-        id:           { type: integer }
-        name:         { type: string }
-        slug:         { type: string }
-        industry:     { type: ["string", "null"] }
-        email:        { type: string }
-        phone:        { type: ["string", "null"] }
-        address:      { type: ["string", "null"] }
-        timezone:     { type: string }
-        description:  { type: ["string", "null"] }
+        id:              { type: integer }
+        name:            { type: string }
+        slug:            { type: string }
+        industry:        { type: ["string", "null"] }
+        email:           { type: string }
+        phone:           { type: ["string", "null"] }
+        address:         { type: ["string", "null"] }
+        timezone:        { type: string }
+        description:     { type: ["string", "null"] }
+        depositRequired: { type: boolean }
+        depositAmount:   { type: ["string", "null"] }
 
     BusinessInput:
       type: object
       required: [name, slug, email, timezone]
       properties:
-        name:         { type: string, minLength: 1 }
-        slug:         { type: string, minLength: 1 }
-        industry:     { type: string }
-        email:        { type: string }
-        phone:        { type: string }
-        address:      { type: string }
-        timezone:     { type: string }
-        description:  { type: string }
+        name:             { type: string, minLength: 1 }
+        slug:             { type: string, minLength: 1 }
+        industry:         { type: string }
+        email:            { type: string }
+        phone:            { type: string }
+        address:          { type: string }
+        timezone:         { type: string }
+        description:      { type: string }
 
     BusinessUpdate:
       type: object
       properties:
-        name:         { type: string, minLength: 1 }
-        slug:         { type: string }
-        industry:     { type: string }
-        email:        { type: string }
-        phone:        { type: string }
-        address:      { type: string }
-        timezone:     { type: string }
-        description:  { type: string }
+        name:             { type: string, minLength: 1 }
+        slug:             { type: string }
+        industry:         { type: string }
+        email:            { type: string }
+        phone:            { type: string }
+        address:          { type: string }
+        timezone:         { type: string }
+        description:      { type: string }
+        paymentsEnabled:  { type: boolean }
+        depositRequired:  { type: boolean }
+        depositAmount:    { type: string }
 
     # ── Service ───────────────────────────────────────────────────────────
     Service:
@@ -580,7 +618,7 @@ components:
         bookingDate:   { type: string }
         startTime:     { type: string }
         endTime:       { type: string }
-        status:        { type: string, enum: [pending, confirmed, cancelled, completed] }
+        status:        { type: string, enum: [pending, confirmed, cancelled, completed, pending_payment] }
         createdAt:     { type: string }
         updatedAt:     { type: string }
 
@@ -597,25 +635,85 @@ components:
         bookingDate:   { type: string }
         startTime:     { type: string }
 
+    PublicBookingResponse:
+      type: object
+      required: [id, businessId, serviceId, customerName, customerEmail, bookingDate, startTime, endTime, status, createdAt, updatedAt]
+      properties:
+        id:            { type: integer }
+        businessId:    { type: integer }
+        serviceId:     { type: integer }
+        serviceName:   { type: ["string", "null"] }
+        customerName:  { type: string }
+        customerEmail: { type: string }
+        customerPhone: { type: ["string", "null"] }
+        notes:         { type: ["string", "null"] }
+        bookingDate:   { type: string }
+        startTime:     { type: string }
+        endTime:       { type: string }
+        status:        { type: string, enum: [pending, confirmed, cancelled, completed, pending_payment] }
+        checkoutUrl:   { type: ["string", "null"], description: "Stripe Checkout URL — present when a deposit is required" }
+        createdAt:     { type: string }
+        updatedAt:     { type: string }
+
     BookingStatusUpdate:
       type: object
       required: [status]
       properties:
         status: { type: string, enum: [pending, confirmed, cancelled, completed] }
 
+    # ── Payment ───────────────────────────────────────────────────────────
+    Payment:
+      type: object
+      required: [id, bookingId, amount, currency, status, createdAt, updatedAt]
+      properties:
+        id:                      { type: integer }
+        bookingId:               { type: integer }
+        stripeSessionId:         { type: ["string", "null"] }
+        stripePaymentIntentId:   { type: ["string", "null"] }
+        amount:                  { type: integer, description: "Amount in pence (GBP)" }
+        currency:                { type: string }
+        status:                  { type: string, enum: [pending, succeeded, failed, refunded] }
+        createdAt:               { type: string }
+        updatedAt:               { type: string }
+
+    # ── Chat ─────────────────────────────────────────────────────────────
+    ChatRequest:
+      type: object
+      required: [businessId, sessionId, message]
+      properties:
+        businessId:  { type: integer }
+        sessionId:   { type: string }
+        message:     { type: string, maxLength: 1000 }
+        history:
+          type: array
+          items:
+            type: object
+            required: [role, content]
+            properties:
+              role:    { type: string, enum: [user, assistant] }
+              content: { type: string }
+
+    ChatResponse:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }
+
     # ── Dashboard ─────────────────────────────────────────────────────────
     DashboardStats:
       type: object
-      required: [totalBookings, pendingBookings, confirmedBookings, completedBookings, cancelledBookings, totalServices, todayBookings, thisWeekBookings]
+      required: [totalBookings, pendingBookings, confirmedBookings, completedBookings, cancelledBookings, pendingPaymentBookings, totalServices, todayBookings, thisWeekBookings, monthlyRevenue]
       properties:
-        totalBookings:     { type: integer }
-        pendingBookings:   { type: integer }
-        confirmedBookings: { type: integer }
-        completedBookings: { type: integer }
-        cancelledBookings: { type: integer }
-        totalServices:     { type: integer }
-        todayBookings:     { type: integer }
-        thisWeekBookings:  { type: integer }
+        totalBookings:          { type: integer }
+        pendingBookings:        { type: integer }
+        confirmedBookings:      { type: integer }
+        completedBookings:      { type: integer }
+        cancelledBookings:      { type: integer }
+        pendingPaymentBookings: { type: integer }
+        totalServices:          { type: integer }
+        todayBookings:          { type: integer }
+        thisWeekBookings:       { type: integer }
+        monthlyRevenue:         { type: string, description: "Total revenue for current month (confirmed + completed), formatted as decimal string" }
 
     # ── Misc ──────────────────────────────────────────────────────────────
     TimeSlot:

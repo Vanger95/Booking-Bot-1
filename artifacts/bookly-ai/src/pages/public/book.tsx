@@ -23,7 +23,9 @@ import {
   CalendarX,
   Ban,
   CheckCircle2,
+  CreditCard,
 } from "lucide-react";
+import ChatWidget from "@/components/chat-widget";
 
 const basePath = import.meta.env.BASE_URL.replace(/\/$/, "");
 
@@ -98,7 +100,7 @@ function CalendarPicker({
   const [view, setView] = useState({ year: today.getFullYear(), month: today.getMonth() });
   const days = new Date(view.year, view.month + 1, 0).getDate();
   const rawFirst = new Date(view.year, view.month, 1).getDay();
-  const offset = (rawFirst + 6) % 7; // Monday = 0
+  const offset = (rawFirst + 6) % 7;
 
   const prevMonth = () =>
     setView((v) =>
@@ -116,7 +118,6 @@ function CalendarPicker({
 
   return (
     <div className="bg-white rounded-xl border border-gray-200 p-4 w-full">
-      {/* Month nav */}
       <div className="flex items-center justify-between mb-3">
         <button
           type="button"
@@ -137,7 +138,6 @@ function CalendarPicker({
         </button>
       </div>
 
-      {/* Day headers */}
       <div className="grid grid-cols-7 mb-1">
         {["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"].map((d) => (
           <div key={d} className="text-center text-[10px] font-semibold text-muted-foreground py-1">
@@ -146,7 +146,6 @@ function CalendarPicker({
         ))}
       </div>
 
-      {/* Day cells */}
       <div className="grid grid-cols-7 gap-0.5">
         {Array.from({ length: offset }).map((_, i) => (
           <div key={`empty-${i}`} />
@@ -266,9 +265,13 @@ function StepIndicator({ step }: { step: 1 | 2 | 3 }) {
 
 function ServiceCard({
   service,
+  depositRequired,
+  depositAmount,
   onSelect,
 }: {
   service: Service;
+  depositRequired?: boolean;
+  depositAmount?: string | null;
   onSelect: () => void;
 }) {
   return (
@@ -286,10 +289,18 @@ function ServiceCard({
           {service.description && (
             <p className="text-sm text-muted-foreground mt-1 leading-relaxed">{service.description}</p>
           )}
-          <span className="inline-flex items-center gap-1 text-xs text-muted-foreground mt-2">
-            <Clock className="h-3.5 w-3.5" />
-            {service.durationMinutes} min
-          </span>
+          <div className="flex items-center gap-3 mt-2">
+            <span className="inline-flex items-center gap-1 text-xs text-muted-foreground">
+              <Clock className="h-3.5 w-3.5" />
+              {service.durationMinutes} min
+            </span>
+            {depositRequired && depositAmount && parseFloat(depositAmount) > 0 && (
+              <span className="inline-flex items-center gap-1 text-xs text-amber-700 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-full">
+                <CreditCard className="h-3 w-3" />
+                £{parseFloat(depositAmount).toFixed(2)} deposit
+              </span>
+            )}
+          </div>
         </div>
         <div className="shrink-0 text-right">
           <span className="text-xl font-bold text-primary">
@@ -327,7 +338,6 @@ export default function PublicBookingPage() {
 
   const today = new Date().toISOString().split("T")[0];
 
-  // ── Queries ──
   const { data: business, isLoading: bizLoading, error: bizError } = useGetPublicBusiness(slug!);
   const { data: services, isLoading: svcLoading } = useGetPublicServices(slug!);
   const {
@@ -350,7 +360,6 @@ export default function PublicBookingPage() {
 
   const createBooking = useCreatePublicBooking();
 
-  // ── react-hook-form ──
   const {
     register,
     handleSubmit,
@@ -359,26 +368,23 @@ export default function PublicBookingPage() {
     resolver: zodResolver(detailsSchema),
   });
 
-  // ── Slot filtering: hide past slots when the selected date is today ──
   const isToday = selectedDate === today;
   const currentMinutes = nowMinutes();
   const visibleSlots = (slots ?? []).filter(
     (s) => !isToday || toMinutes(s.startTime) > currentMinutes,
   );
 
-  // Distinguish "closed this day" vs "all booked / no remaining slots"
   const slotsAvailable = visibleSlots.filter((s) => s.available);
   const isClosed = !!selectedDate && !slotsLoading && !slotsFetching && (slots ?? []).length === 0;
   const isFullyBooked =
     !!selectedDate && !slotsLoading && !slotsFetching && (slots ?? []).length > 0 && slotsAvailable.length === 0;
 
-  // ── Form submit ──
   async function onSubmit(data: DetailsForm) {
     if (!selectedService || !selectedDate || !selectedSlot || !business) return;
     setSubmitError(null);
 
     try {
-      const booking = await createBooking.mutateAsync({
+      const result = await createBooking.mutateAsync({
         data: {
           businessId: business.id,
           serviceId: selectedService.id,
@@ -391,8 +397,15 @@ export default function PublicBookingPage() {
         },
       });
 
+      // If deposit required, redirect to Stripe Checkout
+      const checkoutUrl = (result as any).checkoutUrl as string | null | undefined;
+      if (checkoutUrl) {
+        window.location.href = checkoutUrl;
+        return;
+      }
+
       setLocation(`${basePath}/book/${slug}/confirm`, {
-        state: { booking, business, service: selectedService },
+        state: { booking: result, business, service: selectedService },
       });
     } catch (err: any) {
       const code = err?.response?.data?.error ?? err?.data?.error;
@@ -402,11 +415,14 @@ export default function PublicBookingPage() {
         setSubmitError(
           msg ?? "This time slot was just taken by someone else. Please go back and choose another time.",
         );
-        // Send user back to re-pick a slot
         setSelectedSlot(null);
         setStep(2);
       } else if (code === "VALIDATION_ERROR") {
         setSubmitError("Some details weren't valid. Please check your entries and try again.");
+      } else if (code === "PAYMENT_UNAVAILABLE") {
+        setSubmitError(
+          msg ?? "Unable to start payment checkout. Please try again or contact the business.",
+        );
       } else {
         setSubmitError(
           msg ?? "Something went wrong. Please check your connection and try again.",
@@ -415,7 +431,7 @@ export default function PublicBookingPage() {
     }
   }
 
-  // ─── Loading / error screens ───────────────────────────────────────────
+  // ─── Loading / error screens ──────────────────────────────────────────
 
   if (bizLoading) {
     return (
@@ -451,11 +467,13 @@ export default function PublicBookingPage() {
     );
   }
 
+  const depositRequired = (business as any).depositRequired as boolean | undefined;
+  const depositAmount = (business as any).depositAmount as string | null | undefined;
+
   // ─── Page ─────────────────────────────────────────────────────────────
 
   return (
     <div className="min-h-[100dvh] bg-gray-50 font-sans">
-      {/* Header */}
       <header className="bg-white border-b border-gray-100 py-3 px-4 sticky top-0 z-20">
         <div className="max-w-2xl mx-auto">
           <img src={`${basePath}/logo.svg`} alt="BooklyAI" className="h-7" />
@@ -509,7 +527,7 @@ export default function PublicBookingPage() {
           <ErrorBanner message={submitError} onDismiss={() => setSubmitError(null)} />
         )}
 
-        {/* ── Step 1: Service selection ─────────────────────────────────── */}
+        {/* ── Step 1: Service selection ──────────────────────────────────── */}
         {step === 1 && (
           <div data-testid="step-service">
             <h2 className="text-lg font-semibold text-foreground mb-4">Choose a service</h2>
@@ -532,6 +550,8 @@ export default function PublicBookingPage() {
                   <ServiceCard
                     key={s.id}
                     service={s}
+                    depositRequired={depositRequired}
+                    depositAmount={depositAmount}
                     onSelect={() => {
                       setSelectedService(s);
                       setSelectedDate("");
@@ -548,7 +568,6 @@ export default function PublicBookingPage() {
         {/* ── Step 2: Date & time ────────────────────────────────────────── */}
         {step === 2 && selectedService && (
           <div data-testid="step-datetime">
-            {/* Back */}
             <button
               type="button"
               onClick={() => setStep(1)}
@@ -558,7 +577,6 @@ export default function PublicBookingPage() {
               Back to services
             </button>
 
-            {/* Selected service chip */}
             <div className="bg-white border border-gray-100 rounded-xl p-4 mb-5 shadow-sm flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-xs text-muted-foreground font-medium">Selected service</p>
@@ -579,7 +597,6 @@ export default function PublicBookingPage() {
             <h2 className="text-lg font-semibold text-foreground mb-4">Pick a date and time</h2>
 
             <div className="grid sm:grid-cols-[auto_1fr] gap-5 items-start">
-              {/* Calendar */}
               <div className="sm:w-[260px]">
                 <CalendarPicker
                   value={selectedDate}
@@ -592,7 +609,6 @@ export default function PublicBookingPage() {
                 />
               </div>
 
-              {/* Time slots panel */}
               <div className="min-h-[160px]">
                 {!selectedDate ? (
                   <div className="bg-white border border-gray-100 rounded-xl p-6 text-center h-full flex flex-col items-center justify-center">
@@ -612,203 +628,209 @@ export default function PublicBookingPage() {
                   <EmptyState
                     icon={CalendarX}
                     title="Closed this day"
-                    body={`${business.name} isn't available on ${formatDateShort(selectedDate)}. Try a different date.`}
+                    body="This business is not open on the selected day. Please choose a different date."
                   />
                 ) : isFullyBooked ? (
                   <EmptyState
-                    icon={Ban}
+                    icon={CalendarX}
                     title="Fully booked"
-                    body={`All slots on ${formatDateShort(selectedDate)} are taken. Please choose another date.`}
+                    body="All slots are taken for this date. Please try a different day."
+                  />
+                ) : visibleSlots.length === 0 && selectedDate === today ? (
+                  <EmptyState
+                    icon={Clock}
+                    title="No more slots today"
+                    body="All remaining slots for today have passed. Please choose tomorrow or another date."
                   />
                 ) : (
                   <div>
-                    <p className="text-sm font-semibold text-foreground mb-3">
-                      {formatDate(selectedDate)}
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
+                      {formatDateShort(selectedDate)} — {slotsAvailable.length} slot{slotsAvailable.length !== 1 ? "s" : ""} available
                     </p>
                     <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
-                      {visibleSlots.map((slot) => (
-                        <button
-                          key={slot.startTime}
-                          type="button"
-                          disabled={!slot.available}
-                          onClick={() => {
-                            setSelectedSlot(slot);
-                            setSubmitError(null);
-                            setStep(3);
-                          }}
-                          className={[
-                            "py-2.5 px-2 rounded-lg text-sm font-medium transition-all",
-                            slot.available
-                              ? selectedSlot?.startTime === slot.startTime
-                                ? "bg-primary text-primary-foreground shadow-sm"
-                                : "bg-white border border-gray-200 text-foreground hover:border-primary hover:shadow-sm"
-                              : "bg-gray-50 text-gray-300 cursor-not-allowed border border-gray-100 line-through",
-                          ]
-                            .join(" ")}
-                          data-testid={`slot-${slot.startTime}`}
-                          title={slot.available ? `Book ${slot.startTime}` : "Already booked"}
-                        >
-                          {slot.startTime}
-                        </button>
-                      ))}
+                      {visibleSlots.map((slot) => {
+                        const isSelected =
+                          selectedSlot?.startTime === slot.startTime;
+                        return (
+                          <button
+                            key={slot.startTime}
+                            type="button"
+                            disabled={!slot.available}
+                            onClick={() => {
+                              setSelectedSlot(slot);
+                              setSubmitError(null);
+                            }}
+                            className={[
+                              "text-xs font-semibold py-2.5 rounded-xl transition-all border",
+                              isSelected
+                                ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                                : slot.available
+                                  ? "bg-white border-gray-200 text-foreground hover:border-primary hover:text-primary"
+                                  : "bg-gray-50 border-gray-100 text-gray-300 cursor-not-allowed line-through",
+                            ]
+                              .filter(Boolean)
+                              .join(" ")}
+                            data-testid={`slot-${slot.startTime}`}
+                          >
+                            {slot.startTime}
+                          </button>
+                        );
+                      })}
                     </div>
-                    <p className="text-xs text-muted-foreground mt-3">
-                      {slotsAvailable.length} slot{slotsAvailable.length !== 1 ? "s" : ""} available
-                    </p>
                   </div>
                 )}
               </div>
             </div>
+
+            {selectedSlot && (
+              <div className="mt-5">
+                <button
+                  type="button"
+                  onClick={() => setStep(3)}
+                  className="w-full bg-primary text-primary-foreground py-3 rounded-xl font-semibold text-sm hover:bg-primary/90 transition-colors"
+                  data-testid="continue-to-details-btn"
+                >
+                  Continue — {selectedSlot.startTime}
+                </button>
+              </div>
+            )}
           </div>
         )}
 
         {/* ── Step 3: Customer details ───────────────────────────────────── */}
-        {step === 3 && selectedService && selectedSlot && (
+        {step === 3 && selectedService && selectedDate && selectedSlot && (
           <div data-testid="step-details">
-            {/* Back */}
             <button
               type="button"
               onClick={() => setStep(2)}
               className="flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground mb-4 transition-colors"
             >
               <ChevronLeft className="h-4 w-4" />
-              Back to times
+              Back
             </button>
 
-            {/* Booking summary chip */}
-            <div className="bg-primary/5 border border-primary/15 rounded-xl p-4 mb-5">
-              <p className="text-xs font-semibold text-primary uppercase tracking-wide mb-2">
-                Booking summary
+            {/* Booking summary */}
+            <div className="bg-white border border-gray-100 rounded-xl p-4 mb-5 shadow-sm space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide mb-3">
+                Your booking
               </p>
-              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                <div>
-                  <p className="font-semibold text-foreground">{selectedService.name}</p>
-                  <p className="text-sm text-muted-foreground">
-                    {formatDate(selectedDate)} · {selectedSlot.startTime}–{selectedSlot.endTime}
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">Service</span>
+                <span className="font-semibold text-foreground">{selectedService.name}</span>
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">Date</span>
+                <span className="font-semibold text-foreground">{formatDate(selectedDate)}</span>
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">Time</span>
+                <span className="font-semibold text-foreground">{selectedSlot.startTime}</span>
+              </div>
+              <div className="flex items-center justify-between text-sm">
+                <span className="text-muted-foreground">Price</span>
+                <span className="font-semibold text-primary">
+                  £{parseFloat(selectedService.price).toFixed(2)}
+                </span>
+              </div>
+              {depositRequired && depositAmount && parseFloat(depositAmount) > 0 && (
+                <div className="flex items-center gap-2 mt-3 pt-3 border-t border-gray-100 bg-amber-50 rounded-lg p-2.5">
+                  <CreditCard className="h-4 w-4 text-amber-600 shrink-0" />
+                  <p className="text-xs text-amber-800">
+                    A deposit of <span className="font-semibold">£{parseFloat(depositAmount).toFixed(2)}</span> is required to confirm this booking. You'll be redirected to a secure checkout page.
                   </p>
                 </div>
-                <p className="text-lg font-bold text-primary shrink-0">
-                  £{parseFloat(selectedService.price).toFixed(2)}
-                </p>
-              </div>
+              )}
             </div>
 
             <h2 className="text-lg font-semibold text-foreground mb-4">Your details</h2>
 
-            <form
-              onSubmit={handleSubmit(onSubmit)}
-              noValidate
-              className="bg-white border border-gray-100 rounded-xl p-5 sm:p-6 shadow-sm space-y-4"
-            >
-              {/* Full name */}
+            <form onSubmit={handleSubmit(onSubmit)} className="space-y-4">
               <div>
                 <label className="block text-sm font-medium text-foreground mb-1.5">
-                  Full name <span className="text-red-500">*</span>
+                  Full name *
                 </label>
                 <input
-                  {...register("customerName")}
                   type="text"
-                  autoComplete="name"
+                  {...register("customerName")}
                   placeholder="Jane Smith"
-                  className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors ${
-                    errors.customerName ? "border-red-400 focus:border-red-400" : "border-border focus:border-primary"
-                  }`}
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
                   data-testid="customer-name-input"
                 />
                 <FieldError message={errors.customerName?.message} />
               </div>
 
-              <div className="grid sm:grid-cols-2 gap-4">
-                {/* Email */}
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-1.5">
-                    Email address <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    {...register("customerEmail")}
-                    type="email"
-                    autoComplete="email"
-                    placeholder="jane@example.com"
-                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors ${
-                      errors.customerEmail
-                        ? "border-red-400 focus:border-red-400"
-                        : "border-border focus:border-primary"
-                    }`}
-                    data-testid="customer-email-input"
-                  />
-                  <FieldError message={errors.customerEmail?.message} />
-                </div>
-
-                {/* Phone */}
-                <div>
-                  <label className="block text-sm font-medium text-foreground mb-1.5">
-                    Phone number
-                    <span className="text-muted-foreground font-normal ml-1">(optional)</span>
-                  </label>
-                  <input
-                    {...register("customerPhone")}
-                    type="tel"
-                    autoComplete="tel"
-                    placeholder="07700 900123"
-                    className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors ${
-                      errors.customerPhone
-                        ? "border-red-400 focus:border-red-400"
-                        : "border-border focus:border-primary"
-                    }`}
-                  />
-                  <FieldError message={errors.customerPhone?.message} />
-                </div>
-              </div>
-
-              {/* Notes */}
               <div>
                 <label className="block text-sm font-medium text-foreground mb-1.5">
-                  Notes
-                  <span className="text-muted-foreground font-normal ml-1">(optional)</span>
+                  Email address *
+                </label>
+                <input
+                  type="email"
+                  {...register("customerEmail")}
+                  placeholder="jane@example.com"
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+                  data-testid="customer-email-input"
+                />
+                <FieldError message={errors.customerEmail?.message} />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">
+                  Phone number <span className="text-muted-foreground font-normal">(optional)</span>
+                </label>
+                <input
+                  type="tel"
+                  {...register("customerPhone")}
+                  placeholder="+44 7700 900000"
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors"
+                  data-testid="customer-phone-input"
+                />
+                <FieldError message={errors.customerPhone?.message} />
+              </div>
+
+              <div>
+                <label className="block text-sm font-medium text-foreground mb-1.5">
+                  Notes <span className="text-muted-foreground font-normal">(optional)</span>
                 </label>
                 <textarea
                   {...register("notes")}
                   rows={3}
-                  placeholder="Any special requests or information the business should know…"
-                  className={`w-full border rounded-lg px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 transition-colors resize-none ${
-                    errors.notes ? "border-red-400 focus:border-red-400" : "border-border focus:border-primary"
-                  }`}
+                  placeholder="Anything the business should know..."
+                  className="w-full border border-gray-200 rounded-xl px-4 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary transition-colors resize-none"
+                  data-testid="customer-notes-input"
                 />
                 <FieldError message={errors.notes?.message} />
               </div>
 
-              {/* Submit */}
               <button
                 type="submit"
-                disabled={isSubmitting || createBooking.isPending}
-                className="w-full bg-primary text-primary-foreground rounded-lg py-3 text-sm font-semibold hover:bg-primary/90 transition-colors disabled:opacity-60 flex items-center justify-center gap-2"
+                disabled={isSubmitting}
+                className="w-full bg-primary text-primary-foreground py-3.5 rounded-xl font-semibold text-sm hover:bg-primary/90 transition-colors disabled:opacity-60 mt-2"
                 data-testid="confirm-booking-btn"
               >
-                {isSubmitting || createBooking.isPending ? (
-                  <>
-                    <div className="h-4 w-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
-                    Confirming your booking…
-                  </>
-                ) : (
-                  "Confirm booking"
-                )}
+                {isSubmitting
+                  ? "Processing..."
+                  : depositRequired && depositAmount && parseFloat(depositAmount) > 0
+                    ? `Pay £${parseFloat(depositAmount).toFixed(2)} deposit`
+                    : "Confirm booking"}
               </button>
 
-              <p className="text-xs text-center text-muted-foreground">
-                By booking you confirm you have read{" "}
-                <span className="font-medium">{business.name}</span>'s cancellation policy.
+              <p className="text-center text-xs text-muted-foreground">
+                By booking you agree to the cancellation policy. You'll receive a confirmation email.
               </p>
             </form>
           </div>
         )}
       </div>
 
-      <footer className="py-8 text-center text-xs text-muted-foreground">
+      <p className="text-center text-xs text-muted-foreground py-6">
         Powered by{" "}
         <a href="/" className="text-primary hover:underline font-medium">
           BooklyAI
         </a>
-      </footer>
+      </p>
+
+      {/* AI Booking Assistant */}
+      <ChatWidget businessId={business.id} businessName={business.name} />
     </div>
   );
 }

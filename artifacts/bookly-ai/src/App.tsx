@@ -7,11 +7,12 @@ import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
 
 import NotFound from "@/pages/not-found";
-// Placeholders for components we'll build next
 import LandingPage from "@/pages/public/landing";
 import PricingPage from "@/pages/public/pricing";
 import PublicBookingPage from "@/pages/public/book";
 import BookingConfirmPage from "@/pages/public/book-confirm";
+import BookPaymentSuccessPage from "@/pages/public/book-payment-success";
+import BookPaymentCancelPage from "@/pages/public/book-payment-cancel";
 import DashboardLayout from "@/components/layout/dashboard-layout";
 import DashboardHome from "@/pages/dashboard/home";
 import DashboardServices from "@/pages/dashboard/services";
@@ -160,8 +161,6 @@ function ProtectedRoute({ children }: { children: React.ReactNode }) {
     return null;
   }
 
-  // Handle onboarding (user signed in but no business)
-  // 404 error from getMyBusiness implies no business yet
   const needsOnboarding = error && (error as any).status === 404;
 
   return (
@@ -208,8 +207,10 @@ function ClerkProviderWithRoutes() {
           <Route path="/pricing" component={PricingPage} />
           <Route path="/sign-in/*?" component={SignInPage} />
           <Route path="/sign-up/*?" component={SignUpPage} />
-          <Route path="/book/:slug" component={PublicBookingPage} />
+          <Route path="/book/:slug/payment/success" component={BookPaymentSuccessPage} />
+          <Route path="/book/:slug/payment/cancel" component={BookPaymentCancelPage} />
           <Route path="/book/:slug/confirm" component={BookingConfirmPage} />
+          <Route path="/book/:slug" component={PublicBookingPage} />
           <Route path="/dashboard/*?" component={DashboardRouter} />
           <Route component={NotFound} />
         </Switch>

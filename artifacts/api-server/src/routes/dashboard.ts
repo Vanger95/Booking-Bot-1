@@ -27,8 +27,13 @@ router.get("/dashboard/stats", requireAuth, async (req: any, res) => {
   if (!businessId) return res.status(404).json({ error: "Business not found" });
 
   const allBookings = await db
-    .select({ status: bookingsTable.status, bookingDate: bookingsTable.bookingDate })
+    .select({
+      status: bookingsTable.status,
+      bookingDate: bookingsTable.bookingDate,
+      price: servicesTable.price,
+    })
     .from(bookingsTable)
+    .leftJoin(servicesTable, eq(bookingsTable.serviceId, servicesTable.id))
     .where(eq(bookingsTable.businessId, businessId));
 
   const [{ total: totalServices }] = await db
@@ -38,8 +43,20 @@ router.get("/dashboard/stats", requireAuth, async (req: any, res) => {
 
   const today = new Date().toISOString().split("T")[0];
   const weekStart = new Date();
-  weekStart.setDate(weekStart.getDate() - weekStart.getDay());
+  weekStart.setDate(weekStart.getDate() - ((weekStart.getDay() + 6) % 7));
   const weekStartStr = weekStart.toISOString().split("T")[0];
+  const monthStart = new Date();
+  monthStart.setDate(1);
+  const monthStartStr = monthStart.toISOString().split("T")[0];
+
+  const monthlyRevenue = allBookings
+    .filter(
+      (b) =>
+        (b.status === "confirmed" || b.status === "completed") &&
+        b.bookingDate >= monthStartStr &&
+        b.bookingDate <= today,
+    )
+    .reduce((sum, b) => sum + parseFloat(b.price?.toString() ?? "0"), 0);
 
   const stats = {
     totalBookings: allBookings.length,
@@ -47,11 +64,13 @@ router.get("/dashboard/stats", requireAuth, async (req: any, res) => {
     confirmedBookings: allBookings.filter((b) => b.status === "confirmed").length,
     completedBookings: allBookings.filter((b) => b.status === "completed").length,
     cancelledBookings: allBookings.filter((b) => b.status === "cancelled").length,
+    pendingPaymentBookings: allBookings.filter((b) => b.status === "pending_payment").length,
     totalServices: Number(totalServices),
     todayBookings: allBookings.filter((b) => b.bookingDate === today).length,
     thisWeekBookings: allBookings.filter(
       (b) => b.bookingDate >= weekStartStr && b.bookingDate <= today,
     ).length,
+    monthlyRevenue: monthlyRevenue.toFixed(2),
   };
 
   return res.json(stats);
