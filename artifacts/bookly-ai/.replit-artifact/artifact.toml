@@ -1,0 +1,31 @@
+kind = "web"
+previewPath = "/"
+title = "BooklyAI"
+version = "1.0.0"
+id = "artifacts/bookly-ai"
+router = "path"
+
+[[integratedSkills]]
+name = "react-vite"
+version = "1.0.0"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 26253
+
+[services.development]
+run = "pnpm --filter @workspace/bookly-ai run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/bookly-ai", "run", "build" ]
+publicDir = "artifacts/bookly-ai/dist/public"
+serve = "static"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "26253"
+BASE_PATH = "/"

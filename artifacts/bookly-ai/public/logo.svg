@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 60" width="200" height="60">
+  <rect width="40" height="40" rx="8" x="10" y="10" fill="#005a5a" />
+  <path d="M22 20 h8 a4 4 0 0 1 0 8 h-8 z M22 28 h9 a4 4 0 0 1 0 8 h-9 z" fill="white" />
+  <text x="60" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="#005a5a">Bookly</text><text x="133" y="38" font-family="-apple-system, BlinkMacSystemFont, 'Inter', 'Segoe UI', Roboto, Helvetica, Arial, sans-serif" font-size="24" font-weight="700" fill="#1e293b">AI</text>
+</svg>

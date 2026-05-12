@@ -1,0 +1,92 @@
+Build a complete AI appointment and booking SaaS web app using Next.js, TypeScript, Tailwind CSS, Prisma, PostgreSQL, and modern clean UI.
+
+The app name is BooklyAI.
+
+Goal:
+A multi-business booking platform where businesses can create services, set availability, receive bookings, and customers can book appointments from a public booking page.
+
+Important:
+Make the project suitable for future self-hosting, not locked to Replit. Use environment variables for all secrets and external services.
+
+Core pages:
+1. Landing page
+2. Pricing page
+3. Business signup/login page
+4. Business dashboard
+5. Services management page
+6. Availability management page
+7. Bookings management page
+8. Public booking page: /book/[businessSlug]
+9. Customer booking confirmation page
+
+Tech requirements:
+- Next.js App Router
+- TypeScript
+- Tailwind CSS
+- Prisma ORM
+- PostgreSQL
+- Clean responsive UI
+- Server actions or API routes where appropriate
+- Good folder structure
+- Environment variables in .env.example
+- No hardcoded secrets
+
+Database models:
+- User
+- Business
+- Service
+- Availability
+- Booking
+- Customer
+- Payment
+- MessageLog
+
+User roles:
+- business_owner
+- admin
+
+Business features:
+- Create business profile
+- Business name
+- Slug
+- Industry
+- Email
+- Phone
+- Address
+- Timezone
+- Description
+
+Service features:
+- Create, edit, delete services
+- Service name
+- Description
+- Duration in minutes
+- Price
+- Active/inactive
+
+Availability features:
+- Set weekly availability
+- Day of week
+- Start time
+- End time
+- Active/inactive
+
+Booking features:
+- Customer selects service
+- Customer selects date and available time
+- Customer enters name, email, phone, notes
+- Booking status: pending, confirmed, cancelled, completed
+- Business owner can view and manage bookings
+
+Design:
+- Modern SaaS design
+- Professional UK small business style
+- Mobile responsive
+- Use cards, tables, badges, forms, and dashboard stats
+- Make it look production-ready
+
+Also create:
+- README.md with setup instructions
+- .env.example
+- Prisma schema
+- Seed file with demo business, services, availability, and bookings
