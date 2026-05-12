@@ -30,7 +30,7 @@ router.get("/services", requireAuth, async (req: any, res) => {
     .select()
     .from(servicesTable)
     .where(eq(servicesTable.businessId, businessId));
-  res.json(services.map(serializeService));
+  return res.json(services.map(serializeService));
 });
 
 router.post("/services", requireAuth, async (req: any, res) => {
@@ -40,7 +40,7 @@ router.post("/services", requireAuth, async (req: any, res) => {
     .insert(servicesTable)
     .values({ ...req.body, businessId })
     .returning();
-  res.status(201).json(serializeService(service));
+  return res.status(201).json(serializeService(service));
 });
 
 router.patch("/services/:id", requireAuth, async (req: any, res) => {
@@ -53,7 +53,7 @@ router.patch("/services/:id", requireAuth, async (req: any, res) => {
     .where(and(eq(servicesTable.id, id), eq(servicesTable.businessId, businessId)))
     .returning();
   if (!service) return res.status(404).json({ error: "Service not found" });
-  res.json(serializeService(service));
+  return res.json(serializeService(service));
 });
 
 router.delete("/services/:id", requireAuth, async (req: any, res) => {
@@ -63,7 +63,7 @@ router.delete("/services/:id", requireAuth, async (req: any, res) => {
   await db
     .delete(servicesTable)
     .where(and(eq(servicesTable.id, id), eq(servicesTable.businessId, businessId)));
-  res.status(204).send();
+  return res.status(204).send();
 });
 
 export default router;

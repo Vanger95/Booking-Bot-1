@@ -21,7 +21,7 @@ router.get("/availability", requireAuth, async (req: any, res) => {
     .select()
     .from(availabilityTable)
     .where(eq(availabilityTable.businessId, businessId));
-  res.json(rows);
+  return res.json(rows);
 });
 
 router.post("/availability", requireAuth, async (req: any, res) => {
@@ -31,7 +31,7 @@ router.post("/availability", requireAuth, async (req: any, res) => {
     .insert(availabilityTable)
     .values({ ...req.body, businessId })
     .returning();
-  res.status(201).json(row);
+  return res.status(201).json(row);
 });
 
 router.patch("/availability/:id", requireAuth, async (req: any, res) => {
@@ -44,7 +44,7 @@ router.patch("/availability/:id", requireAuth, async (req: any, res) => {
     .where(and(eq(availabilityTable.id, id), eq(availabilityTable.businessId, businessId)))
     .returning();
   if (!row) return res.status(404).json({ error: "Availability not found" });
-  res.json(row);
+  return res.json(row);
 });
 
 router.delete("/availability/:id", requireAuth, async (req: any, res) => {
@@ -54,7 +54,7 @@ router.delete("/availability/:id", requireAuth, async (req: any, res) => {
   await db
     .delete(availabilityTable)
     .where(and(eq(availabilityTable.id, id), eq(availabilityTable.businessId, businessId)));
-  res.status(204).send();
+  return res.status(204).send();
 });
 
 export default router;

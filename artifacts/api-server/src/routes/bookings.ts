@@ -1,6 +1,6 @@
 import { Router, type IRouter } from "express";
 import { db, businessesTable, bookingsTable, servicesTable } from "@workspace/db";
-import { eq, and, gte, lt } from "drizzle-orm";
+import { eq, and } from "drizzle-orm";
 import { requireAuth } from "./businesses";
 
 const router: IRouter = Router();
@@ -55,7 +55,7 @@ router.get("/bookings", requireAuth, async (req: any, res) => {
     filtered = filtered.filter((r) => r.bookingDate === req.query.date);
   }
 
-  res.json(filtered.map(serializeBooking));
+  return res.json(filtered.map(serializeBooking));
 });
 
 router.get("/bookings/:id", requireAuth, async (req: any, res) => {
@@ -83,7 +83,7 @@ router.get("/bookings/:id", requireAuth, async (req: any, res) => {
     .leftJoin(servicesTable, eq(bookingsTable.serviceId, servicesTable.id))
     .where(and(eq(bookingsTable.id, id), eq(bookingsTable.businessId, businessId)));
   if (!row) return res.status(404).json({ error: "Booking not found" });
-  res.json(serializeBooking(row));
+  return res.json(serializeBooking(row));
 });
 
 router.patch("/bookings/:id", requireAuth, async (req: any, res) => {
@@ -96,7 +96,7 @@ router.patch("/bookings/:id", requireAuth, async (req: any, res) => {
     .where(and(eq(bookingsTable.id, id), eq(bookingsTable.businessId, businessId)))
     .returning();
   if (!row) return res.status(404).json({ error: "Booking not found" });
-  res.json(serializeBooking(row));
+  return res.json(serializeBooking(row));
 });
 
 export default router;

@@ -6,6 +6,7 @@ import {
   sendBookingConfirmationToCustomer,
   sendNewBookingNotificationToBusiness,
 } from "../lib/email";
+import { logger } from "../lib/logger";
 
 const router: IRouter = Router();
 
@@ -32,7 +33,7 @@ router.get("/public/businesses/:slug", async (req: any, res) => {
       .where(eq(businessesTable.slug, req.params.slug))
       .limit(1);
     if (!business) return res.status(404).json({ error: "Business not found" });
-    res.json({
+    return res.json({
       id: business.id,
       name: business.name,
       slug: business.slug,
@@ -45,7 +46,7 @@ router.get("/public/businesses/:slug", async (req: any, res) => {
     });
   } catch (err) {
     req.log.error({ err }, "Error fetching public business");
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -63,7 +64,7 @@ router.get("/public/businesses/:slug/services", async (req: any, res) => {
       .from(servicesTable)
       .where(and(eq(servicesTable.businessId, business.id), eq(servicesTable.isActive, true)));
 
-    res.json(
+    return res.json(
       services.map((s) => ({
         ...s,
         price: s.price?.toString() ?? "0",
@@ -73,7 +74,7 @@ router.get("/public/businesses/:slug/services", async (req: any, res) => {
     );
   } catch (err) {
     req.log.error({ err }, "Error fetching public services");
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -120,7 +121,7 @@ router.get("/public/businesses/:slug/slots", async (req: any, res) => {
       .limit(1);
 
     // Return empty array when closed — client distinguishes "closed" (empty) vs "all booked" (all available:false)
-    if (!availability) return res.json([]);
+    if (!availability) return res.json([] as { startTime: string; endTime: string; available: boolean }[]);
 
     // Fetch all non-cancelled bookings for this date
     const existingBookings = await db
@@ -162,10 +163,10 @@ router.get("/public/businesses/:slug/slots", async (req: any, res) => {
       current += duration;
     }
 
-    res.json(slots);
+    return res.json(slots);
   } catch (err) {
     req.log.error({ err }, "Error fetching available slots");
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -277,45 +278,62 @@ router.post("/public/bookings", async (req: any, res) => {
       })
       .returning();
 
-    // Respond immediately — emails are fire-and-forget so they never block the client
-    res.status(201).json({
+    // Respond immediately — emails are fire-and-forget and must not block the response
+    const responsePayload = {
       ...booking,
       serviceName: service.name,
       createdAt: booking.createdAt.toISOString(),
       updatedAt: booking.updatedAt.toISOString(),
-    });
+    };
 
-    // Fetch business details for email notifications
-    const [business] = await db
-      .select({ name: businessesTable.name, email: businessesTable.email, address: businessesTable.address })
-      .from(businessesTable)
-      .where(eq(businessesTable.id, businessId))
-      .limit(1);
-
-    const emailData = {
+    // Dispatch emails after the response is sent
+    const bookingSnapshot = {
+      id: booking.id,
+      businessId,
+      serviceName: service.name,
       customerName,
       customerEmail,
-      serviceName: service.name,
       bookingDate,
       startTime,
       endTime,
-      businessName: business?.name ?? "the business",
-      businessEmail: business?.email ?? null,
-      businessAddress: business?.address ?? null,
       notes: notes ?? null,
-      bookingId: booking.id,
     };
 
-    // Send both emails concurrently — errors are caught and logged inside each function
-    void Promise.all([
-      sendBookingConfirmationToCustomer(emailData),
-      business?.email
-        ? sendNewBookingNotificationToBusiness(emailData, business.email)
-        : Promise.resolve(),
-    ]);
+    setImmediate(() => {
+      db.select({ name: businessesTable.name, email: businessesTable.email, address: businessesTable.address })
+        .from(businessesTable)
+        .where(eq(businessesTable.id, businessId))
+        .limit(1)
+        .then(([biz]) => {
+          const emailData = {
+            customerName: bookingSnapshot.customerName,
+            customerEmail: bookingSnapshot.customerEmail,
+            serviceName: bookingSnapshot.serviceName,
+            bookingDate: bookingSnapshot.bookingDate,
+            startTime: bookingSnapshot.startTime,
+            endTime: bookingSnapshot.endTime,
+            businessName: biz?.name ?? "the business",
+            businessEmail: biz?.email ?? null,
+            businessAddress: biz?.address ?? null,
+            notes: bookingSnapshot.notes,
+            bookingId: bookingSnapshot.id,
+          };
+          void Promise.all([
+            sendBookingConfirmationToCustomer(emailData),
+            biz?.email
+              ? sendNewBookingNotificationToBusiness(emailData, biz.email)
+              : Promise.resolve(),
+          ]);
+        })
+        .catch((err: unknown) => {
+          logger.error({ err }, "Failed to fetch business for email dispatch");
+        });
+    });
+
+    return res.status(201).json(responsePayload);
   } catch (err) {
     req.log.error({ err }, "Error creating public booking");
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 

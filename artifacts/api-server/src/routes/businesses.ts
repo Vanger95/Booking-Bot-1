@@ -22,14 +22,14 @@ router.get("/businesses/me", requireAuth, async (req: any, res) => {
       .where(eq(businessesTable.clerkUserId, req.userId))
       .limit(1);
     if (!business) return res.status(404).json({ error: "No business found" });
-    res.json({
+    return res.json({
       ...business,
       createdAt: business.createdAt.toISOString(),
       updatedAt: business.updatedAt.toISOString(),
     });
   } catch (err) {
     req.log.error({ err }, "Error getting business");
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -47,14 +47,14 @@ router.post("/businesses/me", requireAuth, async (req: any, res) => {
       .insert(businessesTable)
       .values({ ...req.body, clerkUserId: req.userId })
       .returning();
-    res.status(201).json({
+    return res.status(201).json({
       ...business,
       createdAt: business.createdAt.toISOString(),
       updatedAt: business.updatedAt.toISOString(),
     });
   } catch (err) {
     req.log.error({ err }, "Error creating business");
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 
@@ -66,14 +66,14 @@ router.patch("/businesses/me", requireAuth, async (req: any, res) => {
       .where(eq(businessesTable.clerkUserId, req.userId))
       .returning();
     if (!business) return res.status(404).json({ error: "Business not found" });
-    res.json({
+    return res.json({
       ...business,
       createdAt: business.createdAt.toISOString(),
       updatedAt: business.updatedAt.toISOString(),
     });
   } catch (err) {
     req.log.error({ err }, "Error updating business");
-    res.status(500).json({ error: "Internal server error" });
+    return res.status(500).json({ error: "Internal server error" });
   }
 });
 

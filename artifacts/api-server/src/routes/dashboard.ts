@@ -49,10 +49,12 @@ router.get("/dashboard/stats", requireAuth, async (req: any, res) => {
     cancelledBookings: allBookings.filter((b) => b.status === "cancelled").length,
     totalServices: Number(totalServices),
     todayBookings: allBookings.filter((b) => b.bookingDate === today).length,
-    thisWeekBookings: allBookings.filter((b) => b.bookingDate >= weekStartStr && b.bookingDate <= today).length,
+    thisWeekBookings: allBookings.filter(
+      (b) => b.bookingDate >= weekStartStr && b.bookingDate <= today,
+    ).length,
   };
 
-  res.json(stats);
+  return res.json(stats);
 });
 
 router.get("/dashboard/recent-bookings", requireAuth, async (req: any, res) => {
@@ -81,7 +83,7 @@ router.get("/dashboard/recent-bookings", requireAuth, async (req: any, res) => {
     .where(eq(bookingsTable.businessId, businessId))
     .limit(10);
 
-  res.json(rows.map(serializeBooking));
+  return res.json(rows.map(serializeBooking));
 });
 
 router.get("/dashboard/upcoming-bookings", requireAuth, async (req: any, res) => {
@@ -118,7 +120,7 @@ router.get("/dashboard/upcoming-bookings", requireAuth, async (req: any, res) =>
     (r) => r.bookingDate >= today && r.bookingDate < tomorrowStr,
   );
 
-  res.json(upcoming.map(serializeBooking));
+  return res.json(upcoming.map(serializeBooking));
 });
 
 export default router;
