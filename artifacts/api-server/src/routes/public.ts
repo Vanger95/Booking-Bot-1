@@ -2,6 +2,10 @@ import { Router, type IRouter } from "express";
 import { db, businessesTable, servicesTable, availabilityTable, bookingsTable } from "@workspace/db";
 import { eq, and, inArray } from "drizzle-orm";
 import * as z from "zod";
+import {
+  sendBookingConfirmationToCustomer,
+  sendNewBookingNotificationToBusiness,
+} from "../lib/email";
 
 const router: IRouter = Router();
 
@@ -273,12 +277,42 @@ router.post("/public/bookings", async (req: any, res) => {
       })
       .returning();
 
+    // Respond immediately — emails are fire-and-forget so they never block the client
     res.status(201).json({
       ...booking,
       serviceName: service.name,
       createdAt: booking.createdAt.toISOString(),
       updatedAt: booking.updatedAt.toISOString(),
     });
+
+    // Fetch business details for email notifications
+    const [business] = await db
+      .select({ name: businessesTable.name, email: businessesTable.email, address: businessesTable.address })
+      .from(businessesTable)
+      .where(eq(businessesTable.id, businessId))
+      .limit(1);
+
+    const emailData = {
+      customerName,
+      customerEmail,
+      serviceName: service.name,
+      bookingDate,
+      startTime,
+      endTime,
+      businessName: business?.name ?? "the business",
+      businessEmail: business?.email ?? null,
+      businessAddress: business?.address ?? null,
+      notes: notes ?? null,
+      bookingId: booking.id,
+    };
+
+    // Send both emails concurrently — errors are caught and logged inside each function
+    void Promise.all([
+      sendBookingConfirmationToCustomer(emailData),
+      business?.email
+        ? sendNewBookingNotificationToBusiness(emailData, business.email)
+        : Promise.resolve(),
+    ]);
   } catch (err) {
     req.log.error({ err }, "Error creating public booking");
     res.status(500).json({ error: "Internal server error" });
